@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Player } from '@remotion/player';
-import { AversaPromoComposition } from './remotion/AversaPromoComposition.tsx';
+import { AversaPromoComposition, type RemotionCameraStyle } from './remotion/AversaPromoComposition.tsx';
 import { ConfirmModal } from '../ui/ConfirmModal.tsx';
 import { drawConfectioneryTransition, CONFECTIONERY_TRANSITION_SEC } from './confectionery-transition.ts';
 import { scheduleStudioSfx } from '../../lib/studioSfx.ts';
@@ -262,6 +262,7 @@ export const MediaStudioView: React.FC<MediaStudioViewProps> = ({ mediaData, onN
   const [spotlightBoxed, setSpotlightBoxed] = useState(true);
   const [selectedSpotlightId, setSelectedSpotlightId] = useState<number>(mediaData.mediaSponsors[0]?.id || 0);
   const [previewMode, setPreviewMode] = useState<'canvas' | 'remotion'>('canvas');
+  const [cameraStyle, setCameraStyle] = useState<RemotionCameraStyle>('royal_orbit');
   const [savingCloud, setSavingCloud] = useState(false);
   const [savedCloudUrl, setSavedCloudUrl] = useState('');
   const [exportHistory, setExportHistory] = useState<any[]>([]);
@@ -2139,36 +2140,61 @@ export const MediaStudioView: React.FC<MediaStudioViewProps> = ({ mediaData, onN
               {mediaStatus && <p role="status" className="text-sm font-bold text-[#FDF39D]">{mediaStatus}</p>}
               <div className="flex justify-center bg-[#0D010F] rounded-xl p-2 border border-[#F5C538]/20">
                 {previewMode === 'remotion' ? (
-                  <div className="w-full flex justify-center">
-                    <Player
-                      component={AversaPromoComposition}
-                      inputProps={{
-                        headline: customTitle,
-                        subheadline: customSubtitle,
-                        badgeText: customBadge,
-                        ctaText: customFooterNote,
-                        backdropSrc: BACKDROP_PATHS[backdrop].src,
-                        photoDataUrl: photos[0]?.dataUrl,
-                        spotlightName,
-                        spotlightLogoUrl,
-                        spotlightBoxed,
-                        includeSponsors,
-                        sponsors: mediaData.mediaSponsors,
-                        officialMediaLogoUrl: mediaPartner,
-                      }}
-                      durationInFrames={180}
-                      fps={30}
-                      compositionWidth={RATIO_DIMS[aspectRatio].w}
-                      compositionHeight={RATIO_DIMS[aspectRatio].h}
-                      controls
-                      loop
-                      style={{
-                        width: '100%',
-                        maxHeight: '60dvh',
-                        aspectRatio: `${RATIO_DIMS[aspectRatio].w} / ${RATIO_DIMS[aspectRatio].h}`,
-                        borderRadius: '0.5rem',
-                      }}
-                    />
+                  <div className="w-full space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                      <span className="text-[11px] font-bold text-[#A0D9CA]">Gaya Kamera 3D (10s @ 60fps):</span>
+                      <div className="flex items-center gap-1.5">
+                        {[
+                          { id: 'royal_orbit' as const, label: 'Royal Orbit' },
+                          { id: 'dynamic_punch' as const, label: 'Dynamic Beat-Punch' },
+                        ].map((cam) => (
+                          <button
+                            key={cam.id}
+                            type="button"
+                            onClick={() => setCameraStyle(cam.id)}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border ${
+                              cameraStyle === cam.id
+                                ? 'bg-[#F5C538] border-[#F5C538] text-[#310603]'
+                                : 'bg-[#1A021D] border-[#F5C538]/30 text-[#FFF5D6]'
+                            }`}
+                          >
+                            {cam.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="w-full flex justify-center">
+                      <Player
+                        component={AversaPromoComposition}
+                        inputProps={{
+                          headline: customTitle,
+                          subheadline: customSubtitle,
+                          badgeText: customBadge,
+                          ctaText: customFooterNote,
+                          backdropSrc: BACKDROP_PATHS[backdrop].src,
+                          photoDataUrl: photos[0]?.dataUrl,
+                          spotlightName,
+                          spotlightLogoUrl,
+                          spotlightBoxed,
+                          includeSponsors,
+                          sponsors: mediaData.mediaSponsors,
+                          officialMediaLogoUrl: mediaPartner,
+                          cameraStyle,
+                        }}
+                        durationInFrames={600}
+                        fps={60}
+                        compositionWidth={RATIO_DIMS[aspectRatio].w}
+                        compositionHeight={RATIO_DIMS[aspectRatio].h}
+                        controls
+                        loop
+                        style={{
+                          width: '100%',
+                          maxHeight: '60dvh',
+                          aspectRatio: `${RATIO_DIMS[aspectRatio].w} / ${RATIO_DIMS[aspectRatio].h}`,
+                          borderRadius: '0.5rem',
+                        }}
+                      />
+                    </div>
                   </div>
                 ) : (
                   <div className="relative inline-block max-w-full leading-[0]">
