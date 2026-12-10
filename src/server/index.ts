@@ -3184,7 +3184,29 @@ if (fs.existsSync(distClientDir)) {
       return c.html(renderBrandedErrorHtml(404), 404);
     }
     const htmlPath = path.join(distClientDir, 'index.html');
-    const html = fs.readFileSync(htmlPath, 'utf8');
+    let html = fs.readFileSync(htmlPath, 'utf8');
+    if (c.req.path.replace(/\/+$/, '') === '/periksa-mata') {
+      const eyeTitle = 'Periksa Mata Gratis bersama Natamata Optic | AVERSA 44 SMAN 1 Gedeg';
+      const eyeDesc =
+        'Cek kesehatan mata dan konsultasi gratis bersama Optik Natamata Eyewear Mojokerto di Dies Natalis ke-44 SMAN 1 Gedeg.';
+      const eyeUrl = `${PUBLIC_SITE_URL}/periksa-mata`;
+      const eyeOgImage = `${PUBLIC_SITE_URL}/og-banner-periksa-mata.png`;
+      html = html
+        .replace(/<title>[\s\S]*?<\/title>/, `<title>${eyeTitle}</title>`)
+        .replace(/<meta name="description" content="[^"]*"\s*\/>/, `<meta name="description" content="${eyeDesc}" />`)
+        .replace(/<link rel="canonical" href="[^"]*"\s*\/>/, `<link rel="canonical" href="${eyeUrl}" />`)
+        .replace(/<meta property="og:title" content="[^"]*"\s*\/>/, `<meta property="og:title" content="${eyeTitle}" />`)
+        .replace(/<meta property="og:description" content="[^"]*"\s*\/>/, `<meta property="og:description" content="${eyeDesc}" />`)
+        .replace(/<meta property="og:url" content="[^"]*"\s*\/>/, `<meta property="og:url" content="${eyeUrl}" />`)
+        .replace(/<meta property="og:image" content="[^"]*"\s*\/>/, `<meta property="og:image" content="${eyeOgImage}" />`)
+        .replace(
+          /<meta property="og:image:alt" content="[^"]*"\s*\/>/,
+          `<meta property="og:image:alt" content="Periksa Mata Gratis bersama Natamata Optic Mojokerto - AVERSA 44 SMAN 1 Gedeg" />`
+        )
+        .replace(/<meta name="twitter:title" content="[^"]*"\s*\/>/, `<meta name="twitter:title" content="${eyeTitle}" />`)
+        .replace(/<meta name="twitter:description" content="[^"]*"\s*\/>/, `<meta name="twitter:description" content="${eyeDesc}" />`)
+        .replace(/<meta name="twitter:image" content="[^"]*"\s*\/>/, `<meta name="twitter:image" content="${eyeOgImage}" />`);
+    }
     c.header('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
     c.header('Pragma', 'no-cache');
     return c.html(html);

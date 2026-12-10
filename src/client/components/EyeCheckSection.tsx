@@ -97,44 +97,62 @@ export const EyeCheckSection: React.FC = () => {
       aria-labelledby="eye-check-heading"
       className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-20 space-y-8"
     >
-      {/* Hero Banner */}
-      <div className="rounded-3xl bg-gradient-to-br from-[#250428] via-[#1A021D] to-[#360538] border border-[#F5C538]/40 p-6 sm:p-10 shadow-2xl space-y-5">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <span className="inline-flex items-center px-3 py-1 rounded-full bg-[#310603] border border-[#F5C538]/55 text-[11px] font-extrabold uppercase tracking-wider text-[#F5C538]">
-            AVERSA 44 SMAN 1 Gedeg x Natamata Optic
-          </span>
-          <span className="inline-flex items-center px-3 py-1 rounded-full bg-[#A0D9CA]/15 border border-[#A0D9CA]/45 text-[11px] font-bold text-[#A0D9CA]">
-            Layanan Gratis
-          </span>
+      {/* Dual-Brand Hero Header (AVERSA 44 x Natamata Optic) */}
+      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#250428] via-[#1A021D] to-[#360538] border border-[#F5C538]/45 p-6 sm:p-10 shadow-2xl space-y-6">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -right-12 -bottom-12 w-56 h-56 rounded-full bg-[#0D9488]/15 blur-2xl"
+        />
+
+        {/* Dual-Logo Lockup Card (Light Ivory Surface for crisp Navy/Teal Natamata + Gold AVERSA Contrast) */}
+        <div className="rounded-2xl bg-[#FFF9EC] border-2 border-[#F5C538] px-5 py-4 sm:px-7 sm:py-5 shadow-lg flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3 sm:gap-4">
+            <img
+              src="/assets/extracted/logo-sman1gedeg.png"
+              alt="Logo SMA Negeri 1 Gedeg"
+              className="h-10 sm:h-12 w-auto object-contain"
+            />
+            <img
+              src="/assets/png/aversa-logotype-horizontal.png"
+              alt="AVERSA 44"
+              className="h-8 sm:h-10 w-auto object-contain"
+            />
+          </div>
+          <span className="hidden sm:inline-block h-10 w-px bg-[#0F4C81]/20" aria-hidden="true" />
+          <div className="flex items-center gap-3">
+            <span className="sm:hidden text-xs font-black text-[#0F4C81]/60">&times;</span>
+            <img
+              src="/assets/extracted/logo-natamata-optic.png"
+              alt="Logo Natamata Optic"
+              className="h-9 sm:h-11 w-auto object-contain"
+            />
+          </div>
         </div>
 
-        <div className="space-y-3">
+        <div className="space-y-3 relative">
+          <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-[#0D9488]/20 border border-[#A0D9CA]/50 text-[11px] font-extrabold uppercase tracking-wider text-[#A0D9CA]">
+            Daftar &amp; Isi Keluhanmu
+          </div>
+
           <h1
             id="eye-check-heading"
-            className="font-ceremonial text-2xl sm:text-4xl font-black text-[#F7D160] leading-tight"
+            className="font-ceremonial text-3xl sm:text-4xl lg:text-[42px] font-black text-[#F7D160] leading-tight"
           >
-            Periksa Mata Gratis bersama Natamata Optic
+            GRATIS Periksa &amp; Konsultasi Mata
           </h1>
           <p className="text-sm sm:text-base text-[#FFF5D6]/90 max-w-2xl leading-relaxed">
-            Daftarkan diri Anda untuk mengikuti pemeriksaan dan konsultasi kesehatan mata gratis pada rangkaian Dies Natalis ke-44 SMAN 1 Gedeg bersama tim Optik Natamata Eyewear Mojokerto.
+            Periksa Mata Gratis bersama Natamata Optic dalam rangkaian Dies Natalis ke-44 SMA Negeri 1 Gedeg.
           </p>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
-          <div className="rounded-2xl bg-[#18021B]/90 border border-[#F5C538]/25 p-4 space-y-1">
-            <div className="text-[11px] font-bold uppercase tracking-wider text-[#F5C538]">Mitra Pelaksana</div>
-            <div className="text-sm font-extrabold text-[#FDF39D]">Optik Natamata Eyewear Mojokerto</div>
-            <p className="text-xs text-[#FFF5D6]/80">
+        <div className="rounded-2xl bg-[#18021B]/90 border border-[#A0D9CA]/30 px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+          <div>
+            <span className="font-extrabold text-[#A0D9CA]">Optik Natamata Eyewear Mojokerto</span>
+            <span className="text-[#FFF5D6]/80 block sm:inline sm:ml-2">
               Jl. Mojopahit No. 217, Mergelo, Sentanan, Kec. Magersari, Kota Mojokerto
-            </p>
+            </span>
           </div>
-          <div className="rounded-2xl bg-[#18021B]/90 border border-[#F5C538]/25 p-4 space-y-1">
-            <div className="text-[11px] font-bold uppercase tracking-wider text-[#F5C538]">Ketentuan Pendaftaran</div>
-            <div className="text-sm font-extrabold text-[#FDF39D]">Satu Nomor WhatsApp Satu Kali Daftar</div>
-            <p className="text-xs text-[#FFF5D6]/80">
-              Isi identitas sesuai kartu identitas resmi agar data pemeriksaan tercatat akurat.
-            </p>
-          </div>
+          <span className="font-mono font-bold text-[#F5C538] shrink-0">0851 3333 7676</span>
         </div>
       </div>
 

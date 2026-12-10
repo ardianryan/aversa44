@@ -668,7 +668,15 @@ async function run() {
 
   // 11. Periksa Mata Gratis (Natamata Optic) Registration, Duplicate Phone Block & Excel Export
   const eyePageRes = await fetch(`${BASE}/periksa-mata`);
-  assert(eyePageRes.status === 200, 'Refreshable slug route /periksa-mata serves SPA HTML (HTTP 200)');
+  const eyePageHtml = await eyePageRes.text();
+  assert(
+    eyePageRes.status === 200 &&
+      eyePageHtml.includes('og-banner-periksa-mata.png') &&
+      eyePageHtml.includes('Periksa Mata Gratis bersama Natamata Optic'),
+    'Refreshable slug route /periksa-mata serves custom Natamata OG meta tags (HTTP 200)'
+  );
+  const eyeOgImgRes = await fetch(`${BASE}/og-banner-periksa-mata.png`);
+  assert(eyeOgImgRes.status === 200, 'Natamata OpenGraph banner /og-banner-periksa-mata.png accessible (HTTP 200)');
 
   const eyePhone = `0856${Date.now().toString().slice(-8)}`;
   const eyeCreateRes = await fetch(`${BASE}/api/eye-checks`, {
