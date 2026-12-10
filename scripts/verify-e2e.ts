@@ -764,6 +764,39 @@ async function run() {
   });
   assert(eyeDelRes.status === 200, 'Admin cleans up test eye-check registration');
 
+  // 12. Media Studio Output Save History (S3/R2 or Local) & Delete Cleanup
+  const studioForm = new FormData();
+  studioForm.append('file', new Blob([tinyPng], { type: 'image/png' }), 'studio-e2e.png');
+  studioForm.append('title', 'Uji Studio E2E');
+  studioForm.append('template', 'guest_star');
+  studioForm.append('aspectRatio', '9:16');
+  const studioSaveRes = await fetch(`${BASE}/api/admin/media/save-output`, {
+    method: 'POST',
+    headers: { Cookie: mediaCookie },
+    body: studioForm,
+  });
+  const studioSaveJson = await studioSaveRes.json();
+  assert(
+    studioSaveRes.status === 201 && Boolean(studioSaveJson.exportItem?.id) && Boolean(studioSaveJson.url),
+    `Media crew saves studio output to ${studioSaveJson.storage}`
+  );
+
+  const studioListRes = await fetch(`${BASE}/api/admin/media/outputs`, {
+    headers: { Cookie: mediaCookie },
+  });
+  const studioListJson = await studioListRes.json();
+  assert(
+    studioListRes.status === 200 &&
+      studioListJson.exports?.some((x: any) => x.id === studioSaveJson.exportItem.id),
+    'Media studio export history lists newly saved output'
+  );
+
+  const studioDelRes = await fetch(`${BASE}/api/admin/media/outputs/${studioSaveJson.exportItem.id}`, {
+    method: 'DELETE',
+    headers: { Cookie: mediaCookie },
+  });
+  assert(studioDelRes.status === 200, 'Media crew deletes studio export history & cleans up storage');
+
   console.log('--- ALL E2E TESTS PASSED ---');
 }
 

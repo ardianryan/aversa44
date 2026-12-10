@@ -291,7 +291,22 @@ export async function initDatabase() {
       created_at TIMESTAMPTZ DEFAULT NOW()
     );
 
+    CREATE TABLE IF NOT EXISTS studio_exports (
+      id SERIAL PRIMARY KEY,
+      title VARCHAR(180) NOT NULL DEFAULT '',
+      template VARCHAR(48) NOT NULL DEFAULT 'guest_star',
+      aspect_ratio VARCHAR(16) NOT NULL DEFAULT '9:16',
+      format VARCHAR(8) NOT NULL CHECK (format IN ('PNG', 'MP4')),
+      storage_type VARCHAR(16) NOT NULL CHECK (storage_type IN ('s3', 'local')),
+      object_key VARCHAR(300),
+      file_url TEXT NOT NULL,
+      file_size INTEGER NOT NULL DEFAULT 0,
+      created_by VARCHAR(80),
+      created_at TIMESTAMPTZ DEFAULT NOW()
+    );
+
     ALTER TABLE event_timeline ADD COLUMN IF NOT EXISTS is_active BOOLEAN DEFAULT TRUE;
+    ALTER TABLE media_sponsors ADD COLUMN IF NOT EXISTS promo_tagline VARCHAR(240) NOT NULL DEFAULT '';
     ALTER TABLE orders ADD COLUMN IF NOT EXISTS coupon_code VARCHAR(40);
     ALTER TABLE orders ADD COLUMN IF NOT EXISTS discount_amount INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE staff_users ADD COLUMN IF NOT EXISTS session_version INTEGER NOT NULL DEFAULT 0;

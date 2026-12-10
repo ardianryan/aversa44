@@ -3,7 +3,7 @@ import { getConnInfo } from '@hono/node-server/conninfo';
 import { isAllowedOrigin, isPrivateOrTailscaleIp, normalizeIp, resolveChallengeHostname, resolveClientIp, verifyTurnstile } from './security/edge.ts';
 import { sendWalletReply, sendWhatsappDocument, sendWhatsappMedia, sendWhatsappText } from './wallet-replies.ts';
 import { buildEyeCheckWorkbookBuffer } from './eye-check-excel.ts';
-import { isS3Configured, uploadPaymentProofToS3 } from './s3-storage.ts';
+import { deleteObjectFromS3, isS3Configured, uploadPaymentProofToS3, uploadStudioOutputToS3 } from './s3-storage.ts';
 import { normalizePhone, otpDigest, signWalletAccess, verifyWalletAccess } from './wallet-auth.ts';
 import 'dotenv/config';
 import crypto from 'node:crypto';
@@ -3101,6 +3101,7 @@ const SponsorMutationSchema = z.object({
   tier: z.string().trim().min(2).max(32).default('GOLD'),
   logo_url: z.string().trim().min(2).max(500),
   dark_logo_url: z.string().trim().max(500).nullable().optional(),
+  promo_tagline: z.string().trim().max(240).default(''),
   boxed: z.boolean().default(false),
   is_active: z.boolean().default(true),
   sort_order: z.number().int().default(10),
@@ -3116,9 +3117,9 @@ app.post('/api/admin/media-sponsors', async (c) => {
   }
   const d = parsed.data;
   const res = await pool.query(
-    `INSERT INTO media_sponsors (name, tier, logo_url, dark_logo_url, boxed, is_active, sort_order)
-     VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
-    [d.name, d.tier.toUpperCase(), d.logo_url, d.dark_logo_url ?? null, d.boxed, d.is_active, d.sort_order]
+    `INSERT INTO media_sponsors (name, tier, logo_url, dark_logo_url, promo_tagline, boxed, is_active, sort_order)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
+    [d.name, d.tier.toUpperCase(), d.logo_url, d.dark_logo_url ?? null, d.promo_tagline, d.boxed, d.is_active, d.sort_order]
   );
   broadcastAllObs('sponsors_updated', { ts: Date.now() });
   return c.json({ success: true, sponsor: res.rows[0] }, 201);
@@ -3138,13 +3139,14 @@ app.put('/api/admin/media-sponsors/:id', async (c) => {
   const res = await pool.query(
     `UPDATE media_sponsors SET
        name = $1, tier = $2, logo_url = $3, dark_logo_url = $4,
-       boxed = $5, is_active = $6, sort_order = $7
-     WHERE id = $8 RETURNING *`,
+       promo_tagline = $5, boxed = $6, is_active = $7, sort_order = $8
+     WHERE id = $9 RETURNING *`,
     [
       d.name ?? ex.name,
       d.tier ? d.tier.toUpperCase() : ex.tier,
       d.logo_url ?? ex.logo_url,
       d.dark_logo_url !== undefined ? d.dark_logo_url : ex.dark_logo_url,
+      d.promo_tagline !== undefined ? d.promo_tagline : (ex.promo_tagline || ''),
       d.boxed !== undefined ? d.boxed : ex.boxed,
       d.is_active !== undefined ? d.is_active : ex.is_active,
       d.sort_order ?? ex.sort_order,
@@ -3196,6 +3198,93 @@ app.post('/api/admin/media/upload', async (c) => {
   fs.writeFileSync(fullPath, buf);
 
   return c.json({ success: true, url: `/uploads/media/${filename}` }, 201);
+});
+
+app.use('/api/admin/media/save-output', bodyLimit({ maxSize: 26 * 1024 * 1024, onError: (c) => c.json({ success: false, error: 'Ukuran output maksimal 25 MB.' }, 413) }));
+app.post('/api/admin/media/save-output', async (c) => {
+  const auth = requireRoles(c, ['ADMIN', 'MEDIA']);
+  if (auth instanceof Response) return auth;
+
+  const form = await c.req.formData().catch(() => null);
+  const file = form?.get('file');
+  if (!(file instanceof File) || file.size === 0) {
+    return c.json({ success: false, error: 'File output wajib dilampirkan.' }, 400);
+  }
+  if (file.size > 25 * 1024 * 1024) {
+    return c.json({ success: false, error: 'Ukuran output maksimal 25 MB.' }, 400);
+  }
+
+  const buf = Buffer.from(await file.arrayBuffer());
+  const isPng = buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
+  const isMp4 = buf.length >= 12 && buf.toString('ascii', 4, 8) === 'ftyp';
+  if (!isPng && !isMp4) {
+    return c.json({ success: false, error: 'Hanya output PNG atau MP4 yang diizinkan.' }, 400);
+  }
+
+  const ext = isPng ? 'png' : 'mp4';
+  const format = isPng ? 'PNG' : 'MP4';
+  const contentType = isPng ? 'image/png' : 'video/mp4';
+  const filename = `studio-${Date.now()}-${crypto.randomBytes(5).toString('hex')}.${ext}`;
+  const title = String(form?.get('title') || 'Konten AVERSA 44').trim().slice(0, 180) || 'Konten AVERSA 44';
+  const template = String(form?.get('template') || 'guest_star').trim().slice(0, 48) || 'guest_star';
+  const aspectRatio = String(form?.get('aspectRatio') || '9:16').trim().slice(0, 16) || '9:16';
+
+  let storageType: 's3' | 'local' = 'local';
+  let objectKey = filename;
+  let fileUrl = `/uploads/media/outputs/${filename}`;
+
+  if (isS3Configured()) {
+    const uploaded = await uploadStudioOutputToS3(buf, filename, contentType);
+    storageType = 's3';
+    objectKey = uploaded.key;
+    fileUrl = uploaded.url;
+  } else {
+    const uploadDir = path.resolve(process.cwd(), 'public', 'uploads', 'media', 'outputs');
+    fs.mkdirSync(uploadDir, { recursive: true });
+    fs.writeFileSync(path.join(uploadDir, filename), buf);
+  }
+
+  const ins = await pool.query(
+    `INSERT INTO studio_exports (title, template, aspect_ratio, format, storage_type, object_key, file_url, file_size, created_by)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+     RETURNING *`,
+    [title, template, aspectRatio, format, storageType, objectKey, fileUrl, buf.length, auth.username]
+  );
+
+  return c.json({ success: true, url: fileUrl, storage: storageType, exportItem: ins.rows[0] }, 201);
+});
+
+app.get('/api/admin/media/outputs', async (c) => {
+  const auth = requireRoles(c, ['ADMIN', 'MEDIA']);
+  if (auth instanceof Response) return auth;
+  const res = await pool.query('SELECT * FROM studio_exports ORDER BY created_at DESC, id DESC LIMIT 50');
+  return c.json({ success: true, exports: res.rows });
+});
+
+app.delete('/api/admin/media/outputs/:id', async (c) => {
+  const auth = requireRoles(c, ['ADMIN', 'MEDIA']);
+  if (auth instanceof Response) return auth;
+  const id = Number(c.req.param('id'));
+  if (!Number.isInteger(id) || id <= 0) return c.json({ success: false, error: 'ID tidak valid.' }, 400);
+
+  const cur = await pool.query('SELECT * FROM studio_exports WHERE id = $1', [id]);
+  const row = cur.rows[0];
+  if (!row) return c.json({ success: false, error: 'Riwayat ekspor tidak ditemukan.' }, 404);
+
+  if (row.storage_type === 's3' && row.object_key) {
+    await deleteObjectFromS3(row.object_key);
+  } else if (row.storage_type === 'local' && row.object_key) {
+    const safeName = path.basename(String(row.object_key));
+    const localPath = path.resolve(process.cwd(), 'public', 'uploads', 'media', 'outputs', safeName);
+    if (fs.existsSync(localPath)) {
+      try {
+        fs.unlinkSync(localPath);
+      } catch {}
+    }
+  }
+
+  await pool.query('DELETE FROM studio_exports WHERE id = $1', [id]);
+  return c.json({ success: true, deleted: true });
 });
 
 // ---------------------------------------------------------------------------

@@ -1,4 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Player } from '@remotion/player';
+import { AversaPromoComposition } from './remotion/AversaPromoComposition.tsx';
+import { ConfirmModal } from '../ui/ConfirmModal.tsx';
 import { drawConfectioneryTransition, CONFECTIONERY_TRANSITION_SEC } from './confectionery-transition.ts';
 import { scheduleStudioSfx } from '../../lib/studioSfx.ts';
 import { drawCanvasVelvetStage, drawCanvasStarBorder, drawCanvasFloatingOrnament, easeOutStage, smoothStep } from '../reactbits/canvas-effects.ts';
@@ -254,6 +257,27 @@ export const MediaStudioView: React.FC<MediaStudioViewProps> = ({ mediaData, onN
   const [resultUrl, setResultUrl] = useState('');
   const [includeOutro, setIncludeOutro] = useState(true);
   const [showSafeArea, setShowSafeArea] = useState(true);
+  const [spotlightName, setSpotlightName] = useState('');
+  const [spotlightLogoUrl, setSpotlightLogoUrl] = useState('');
+  const [spotlightBoxed, setSpotlightBoxed] = useState(true);
+  const [selectedSpotlightId, setSelectedSpotlightId] = useState<number>(mediaData.mediaSponsors[0]?.id || 0);
+  const [previewMode, setPreviewMode] = useState<'canvas' | 'remotion'>('canvas');
+  const [savingCloud, setSavingCloud] = useState(false);
+  const [savedCloudUrl, setSavedCloudUrl] = useState('');
+  const [exportHistory, setExportHistory] = useState<any[]>([]);
+  const [deleteExportTarget, setDeleteExportTarget] = useState<{ id: number; title: string } | null>(null);
+
+  const loadExportHistory = useCallback(async () => {
+    try {
+      const res = await fetch('/api/admin/media/outputs');
+      const data = await res.json();
+      if (res.ok && data.success) setExportHistory(data.exports || []);
+    } catch {}
+  }, []);
+
+  useEffect(() => {
+    void loadExportHistory();
+  }, [loadExportHistory]);
 
   const [previewPlaying, setPreviewPlaying] = useState(false);
   const [exportingVideo, setExportingVideo] = useState(false);
@@ -299,6 +323,7 @@ export const MediaStudioView: React.FC<MediaStudioViewProps> = ({ mediaData, onN
       '/assets/png/logo-symbol-color.png',
       '/assets/png/aversa-logotype-horizontal.png',
       ...mediaData.mediaSponsors.filter((s) => s.is_active).map((s) => s.dark_logo_url || s.logo_url),
+      ...(spotlightLogoUrl ? [spotlightLogoUrl] : []),
       ...mediaData.merchProducts.map((m) => m.image_url),
     ].forEach((src) => ensureImage(src));
   }, [backdrop, mediaData, ensureImage]);
@@ -338,6 +363,61 @@ export const MediaStudioView: React.FC<MediaStudioViewProps> = ({ mediaData, onN
       setCustomBadge('LIVE MOMENT • AVERSA 44');
       setCustomTitle('Kemeriahan Dies Natalis ke-44');
       setCustomSubtitle(`${meta.school || 'SMA Negeri 1 Gedeg'} • Kabupaten Mojokerto`);
+    }
+  };
+
+  const applyZeroEditPreset = (preset: 'natamata' | 'sponsor' | 'countdown_auto' | 'merch_promo', sponsorIdOverride?: number) => {
+    setIncludeSponsors(true);
+    setSavedCloudUrl('');
+    if (preset === 'natamata') {
+      setTemplate('guest_star');
+      setSpotlightName('Optik Natamata Eyewear Mojokerto');
+      setSpotlightLogoUrl('/assets/extracted/logo-natamata-optic.png');
+      setSpotlightBoxed(true);
+      setCustomBadge('AVERSA 44 x NATAMATA OPTIC');
+      setCustomTitle('GRATIS Periksa & Konsultasi Mata');
+      setCustomSubtitle('Cek kesehatan mata gratis bersama Natamata Optic di Dies Natalis ke-44 SMAN 1 Gedeg.');
+      setCustomFooterNote('Daftar di aversa.sman1gedeg.sch.id/periksa-mata');
+      onNotify('Preset Promosi Natamata siap (semua teks tetap bisa Anda sunting).');
+    } else if (preset === 'sponsor') {
+      const targetId = sponsorIdOverride ?? selectedSpotlightId;
+      const sp =
+        mediaData.mediaSponsors.find((s) => s.id === targetId && s.is_active) ||
+        mediaData.mediaSponsors.find((s) => s.is_active);
+      if (!sp) {
+        onNotify('Belum ada sponsor aktif di /office/logo-media.', true);
+        return;
+      }
+      setSelectedSpotlightId(sp.id);
+      setTemplate('guest_star');
+      setSpotlightName(sp.name);
+      setSpotlightLogoUrl(sp.dark_logo_url || sp.logo_url);
+      setSpotlightBoxed(sp.boxed);
+      setCustomBadge('SPONSOR SPOTLIGHT • AVERSA 44');
+      setCustomTitle(`AVERSA 44 x ${sp.name}`);
+      setCustomSubtitle(
+        sp.promo_tagline?.trim() ||
+          `Terima kasih atas dukungan ${sp.name} dalam perayaan Dies Natalis ke-44 SMA Negeri 1 Gedeg.`
+      );
+      setCustomFooterNote('Info acara & tiket resmi: aversa.sman1gedeg.sch.id');
+      onNotify(`Preset Spotlight ${sp.name} aktif (semua sponsor tetap tampil).`);
+    } else if (preset === 'countdown_auto') {
+      setSpotlightName('');
+      setSpotlightLogoUrl('');
+      setTemplate('countdown');
+      const targetMs = meta.eventDate ? new Date(meta.eventDate).getTime() : Date.now() + 7 * 86400000;
+      const days = Math.max(0, Math.ceil((targetMs - Date.now()) / 86400000));
+      setCustomBadge(days === 0 ? 'HARI INI • PUNCAK AVERSA 44' : `H-${days} MENUJU PUNCAK AVERSA 44`);
+      setCustomTitle(meta.heroTitleHighlight || 'Action, Compassion, Celebration');
+      setCustomSubtitle(`Mari rayakan Dies Natalis ke-44 SMAN 1 Gedeg (${meta.peakDateLabel || '17 Desember 2026'}).`);
+      setCustomFooterNote('Pesan tiket & merch resmi di aversa.sman1gedeg.sch.id');
+      onNotify('Preset Countdown H-X siap digunakan.');
+    } else if (preset === 'merch_promo') {
+      setSpotlightName('');
+      setSpotlightLogoUrl('');
+      applyTemplateDefaults('promo_store');
+      setCustomFooterNote('Dapatkan di aversa.sman1gedeg.sch.id/merch');
+      onNotify('Preset Promo Tiket & Merch siap digunakan.');
     }
   };
 
@@ -846,6 +926,27 @@ export const MediaStudioView: React.FC<MediaStudioViewProps> = ({ mediaData, onN
         drawRoundRectPath(ctx, bPad + 10, bPad + 10, w - (bPad + 10) * 2, h - (bPad + 10) * 2, Math.round(u * 0.02));
         ctx.stroke();
       }
+      const spotlightImg = spotlightLogoUrl ? ensureImage(spotlightLogoUrl) : null;
+      if (spotlightImg && !(isLiveOrPhotoCanvas && (template === 'live_recap' || photos.length > 0 || mediaMode === 'video'))) {
+        const spH = Math.round(u * 0.088);
+        const spW = Math.min(w * 0.52, (spotlightImg.naturalWidth / Math.max(1, spotlightImg.naturalHeight)) * spH);
+        const boxPadX = Math.round(u * 0.028);
+        const boxPadY = Math.round(u * 0.016);
+        const boxW = spW + boxPadX * 2;
+        const boxH = spH + boxPadY * 2;
+        const boxX = isLandscape ? safePad : (w - boxW) / 2;
+        const boxY = Math.max(safePad + Math.round(u * 0.13), textTopStart - boxH - Math.round(u * 0.025));
+        ctx.save();
+        ctx.fillStyle = spotlightBoxed ? '#FFF9EC' : 'rgba(37, 4, 40, 0.9)';
+        ctx.strokeStyle = '#F5C538';
+        ctx.lineWidth = Math.max(2, u * 0.0025);
+        drawRoundRectPath(ctx, boxX, boxY, boxW, boxH, Math.round(u * 0.018));
+        ctx.fill();
+        ctx.stroke();
+        ctx.drawImage(spotlightImg, boxX + boxPadX, boxY + boxPadY, spW, spH);
+        ctx.restore();
+      }
+
       if (template === 'promo_store') {
         // Perforations echo the physical golden ticket without covering the photo.
         ctx.save();
@@ -1083,6 +1184,59 @@ export const MediaStudioView: React.FC<MediaStudioViewProps> = ({ mediaData, onN
     link.href = canvas.toDataURL('image/png');
     link.click();
     onNotify(`Poster PNG ${w}x${h} berhasil diunduh!`);
+  };
+
+  const saveBlobToCloud = async (blob: Blob, filename: string) => {
+    setSavingCloud(true);
+    setSavedCloudUrl('');
+    try {
+      const form = new FormData();
+      form.append('file', blob, filename);
+      form.append('title', customTitle || 'Konten AVERSA 44');
+      form.append('template', template);
+      form.append('aspectRatio', aspectRatio);
+      const res = await fetch('/api/admin/media/save-output', { method: 'POST', body: form });
+      const data = await res.json();
+      if (!res.ok || !data.url) {
+        onNotify(data.error || 'Gagal menyimpan output ke cloud.', true);
+        return;
+      }
+      setSavedCloudUrl(data.url);
+      void loadExportHistory();
+      onNotify(`Output tersimpan (${data.storage === 's3' ? 'Cloud R2/S3' : 'Server Lokal'})!`);
+    } catch {
+      onNotify('Gagal mengunggah output ke server.', true);
+    } finally {
+      setSavingCloud(false);
+    }
+  };
+
+  const handleDeleteExportConfirm = async () => {
+    if (!deleteExportTarget) return;
+    await fetch(`/api/admin/media/outputs/${deleteExportTarget.id}`, { method: 'DELETE' });
+    setDeleteExportTarget(null);
+    onNotify('Riwayat & file ekspor berhasil dihapus.');
+    await loadExportHistory();
+  };
+
+  const handleSavePngCloud = () => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const { w, h } = RATIO_DIMS[aspectRatio];
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (ctx) drawStudioFrame(ctx, w, h, 2.0, false);
+    canvas.toBlob((blob) => {
+      if (blob) void saveBlobToCloud(blob, `aversa44-${template}-${aspectRatio.replace(':', 'x')}.png`);
+    }, 'image/png');
+  };
+
+  const handleSaveMp4Cloud = async () => {
+    if (!resultUrl) return;
+    const res = await fetch(resultUrl);
+    const blob = await res.blob();
+    await saveBlobToCloud(blob, `aversa44-${template}-${aspectRatio.replace(':', 'x')}.mp4`);
   };
 
   const runAnimation = async (record: boolean) => {
@@ -1411,6 +1565,75 @@ export const MediaStudioView: React.FC<MediaStudioViewProps> = ({ mediaData, onN
                 </button>
               );
             })}
+          </div>
+
+          {/* ZERO-EDIT HARIAN & PROMOSI SPONSOR */}
+          <div className="rounded-2xl border border-[#F5C538]/40 bg-gradient-to-br from-[#250428] to-[#18021B] p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-extrabold text-[#F7D160]">Zero-Edit Harian &amp; Promosi Sponsor</h3>
+                <p className="text-[11px] text-[#FFF5D6]/80">
+                  1-klik isi otomatis ajakan AVERSA 44 + ribbon semua sponsor (tetap bisa disunting di Langkah 3).
+                </p>
+              </div>
+              {spotlightName && (
+                <button
+                  type="button"
+                  onClick={() => { setSpotlightName(''); setSpotlightLogoUrl(''); }}
+                  className="text-[11px] font-bold text-[#F5B8CB] hover:underline"
+                >
+                  Hapus Spotlight ({spotlightName})
+                </button>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => applyZeroEditPreset('natamata')}
+                className="min-h-[40px] px-3.5 rounded-xl bg-[#0D9488]/25 border border-[#A0D9CA]/60 text-xs font-extrabold text-[#A0D9CA] hover:bg-[#0D9488]/35"
+              >
+                Promosi Natamata (/periksa-mata)
+              </button>
+              <button
+                type="button"
+                onClick={() => applyZeroEditPreset('countdown_auto')}
+                className="min-h-[40px] px-3.5 rounded-xl bg-[#310603] border border-[#F5C538]/50 text-xs font-extrabold text-[#FDF39D]"
+              >
+                Countdown H-X Otomatis
+              </button>
+              <button
+                type="button"
+                onClick={() => applyZeroEditPreset('merch_promo')}
+                className="min-h-[40px] px-3.5 rounded-xl bg-[#1A021D] border border-[#F5C538]/40 text-xs font-extrabold text-[#F5C538]"
+              >
+                Promo Merch &amp; Tiket
+              </button>
+            </div>
+            {mediaData.mediaSponsors.some((s) => s.is_active) && (
+              <div className="flex flex-col sm:flex-row gap-2 pt-1">
+                <select
+                  aria-label="Pilih Sponsor Spotlight"
+                  value={selectedSpotlightId}
+                  onChange={(e) => setSelectedSpotlightId(Number(e.target.value))}
+                  className="flex-1 min-h-[40px] px-3 rounded-xl bg-[#1A021D] border border-[#F5C538]/35 text-xs text-[#FFF5D6]"
+                >
+                  {mediaData.mediaSponsors
+                    .filter((s) => s.is_active)
+                    .map((s) => (
+                      <option key={s.id} value={s.id}>
+                        Sponsor Spotlight: {s.name} ({s.tier})
+                      </option>
+                    ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => applyZeroEditPreset('sponsor')}
+                  className="min-h-[40px] px-4 rounded-xl bg-[#F5C538] text-[#310603] text-xs font-extrabold shrink-0"
+                >
+                  Terapkan Spotlight Sponsor
+                </button>
+              </div>
+            )}
           </div>
 
           {/* STEP 1: MEDIA */}
@@ -1886,21 +2109,76 @@ export const MediaStudioView: React.FC<MediaStudioViewProps> = ({ mediaData, onN
         <AnimatedContent distance={22} duration={0.6} delay={0.14} className="order-1 lg:order-2 lg:col-span-5 lg:sticky lg:top-20 space-y-3">
           <StarBorder color="#F5C538" speed="6s" className="w-full block">
             <div className="rounded-2xl border border-[#F5C538]/40 bg-[#140117] p-3 sm:p-4 shadow-2xl space-y-3">
-              <div className="flex items-center justify-between text-sm text-[#F7D160]">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-[#F7D160]">
                 <ShinyText text={`Pratinjau ${aspectRatio}`} disabled={previewPlaying || exportingVideo || window.matchMedia("(prefers-reduced-motion: reduce)").matches} className="font-bold" />
-                <span className="font-mono text-[#A0D9CA]">
-                  {RATIO_DIMS[aspectRatio].w}x{RATIO_DIMS[aspectRatio].h}
-                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setPreviewMode('canvas')}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border ${
+                      previewMode === 'canvas'
+                        ? 'bg-[#F5C538] border-[#F5C538] text-[#310603]'
+                        : 'bg-[#1A021D] border-[#F5C538]/30 text-[#FFF5D6]'
+                    }`}
+                  >
+                    Kanvas Ekspor
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewMode('remotion')}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border ${
+                      previewMode === 'remotion'
+                        ? 'bg-[#A0D9CA] border-[#A0D9CA] text-[#1A021D]'
+                        : 'bg-[#1A021D] border-[#F5C538]/30 text-[#FFF5D6]'
+                    }`}
+                  >
+                    Remotion Player
+                  </button>
+                </div>
               </div>
               {mediaStatus && <p role="status" className="text-sm font-bold text-[#FDF39D]">{mediaStatus}</p>}
               <div className="flex justify-center bg-[#0D010F] rounded-xl p-2 border border-[#F5C538]/20">
-                <div className="relative inline-block max-w-full leading-[0]">
-                <canvas
-                  ref={canvasRef}
-                  className="block max-w-full max-h-[60dvh] w-auto h-auto rounded-lg shadow-lg"
-                />
-                {showSafeArea && <div aria-hidden="true" className="pointer-events-none absolute border-2 border-dashed border-[#FDF39D]" style={{ left: '6%', right: '6%', top: aspectRatio === '9:16' ? '12%' : '6%', bottom: aspectRatio === '9:16' ? '12%' : '6%' }} />}
-                </div>
+                {previewMode === 'remotion' ? (
+                  <div className="w-full flex justify-center">
+                    <Player
+                      component={AversaPromoComposition}
+                      inputProps={{
+                        headline: customTitle,
+                        subheadline: customSubtitle,
+                        badgeText: customBadge,
+                        ctaText: customFooterNote,
+                        backdropSrc: BACKDROP_PATHS[backdrop].src,
+                        photoDataUrl: photos[0]?.dataUrl,
+                        spotlightName,
+                        spotlightLogoUrl,
+                        spotlightBoxed,
+                        includeSponsors,
+                        sponsors: mediaData.mediaSponsors,
+                        officialMediaLogoUrl: mediaPartner,
+                      }}
+                      durationInFrames={180}
+                      fps={30}
+                      compositionWidth={RATIO_DIMS[aspectRatio].w}
+                      compositionHeight={RATIO_DIMS[aspectRatio].h}
+                      controls
+                      loop
+                      style={{
+                        width: '100%',
+                        maxHeight: '60dvh',
+                        aspectRatio: `${RATIO_DIMS[aspectRatio].w} / ${RATIO_DIMS[aspectRatio].h}`,
+                        borderRadius: '0.5rem',
+                      }}
+                    />
+                  </div>
+                ) : (
+                  <div className="relative inline-block max-w-full leading-[0]">
+                  <canvas
+                    ref={canvasRef}
+                    className="block max-w-full max-h-[60dvh] w-auto h-auto rounded-lg shadow-lg"
+                  />
+                  {showSafeArea && <div aria-hidden="true" className="pointer-events-none absolute border-2 border-dashed border-[#FDF39D]" style={{ left: '6%', right: '6%', top: aspectRatio === '9:16' ? '12%' : '6%', bottom: aspectRatio === '9:16' ? '12%' : '6%' }} />}
+                  </div>
+                )}
               </div>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <button type="button" onClick={() => previewPlaying ? previewStopRef.current?.() : void runAnimation(false)} disabled={exportingVideo || !!mediaStatus} className="min-h-[44px] px-4 rounded-xl border border-[#F5C538]/60 text-sm font-bold text-[#FDF39D] hover:bg-[#310603] disabled:opacity-50">{previewPlaying ? 'Hentikan Pratinjau' : 'Putar Pratinjau'}</button>
@@ -1924,12 +2202,122 @@ export const MediaStudioView: React.FC<MediaStudioViewProps> = ({ mediaData, onN
                   {exportingVideo ? `Merender (${renderProgress}%)...` : `Ekspor MP4 (${timelinePlan.totalDurationSec}s)`}
                 </button>
               </div>
+              <button
+                type="button"
+                disabled={savingCloud || exportingVideo || previewPlaying}
+                onClick={handleSavePngCloud}
+                className="w-full min-h-[42px] px-4 rounded-xl bg-[#250428] border border-[#F5C538]/40 text-xs font-extrabold text-[#FDF39D] hover:border-[#F5C538] disabled:opacity-50"
+              >
+                {savingCloud ? 'Mengunggah ke Cloud R2/Lokal...' : 'Simpan Poster PNG ke Cloud (R2 / Lokal)'}
+              </button>
+              {savedCloudUrl && (
+                <div className="rounded-xl bg-[#1A021D] border border-[#A0D9CA]/40 p-2.5 text-[11px] flex items-center justify-between gap-2">
+                  <a href={savedCloudUrl} target="_blank" rel="noopener noreferrer" className="text-[#A0D9CA] font-bold underline truncate">
+                    {savedCloudUrl}
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => { navigator.clipboard.writeText(savedCloudUrl); onNotify('Link output disalin.'); }}
+                    className="px-2.5 py-1 rounded bg-[#310603] text-[#F5C538] font-bold shrink-0"
+                  >
+                    Salin
+                  </button>
+                </div>
+              )}
               {showSafeArea && <p className="text-xs leading-relaxed text-[#FFF5D6]/85">Letakkan wajah dan teks penting di dalam garis putus-putus. Garis ini tidak ikut diekspor.</p>}
             </div>
           </StarBorder>
-          {resultUrl && <div className="rounded-2xl border border-[#F5C538]/40 bg-[#250428] p-4 space-y-3"><h3 className="text-base font-bold text-[#FDF39D]">Hasil Video MP4</h3><video controls playsInline src={resultUrl} className="w-full max-h-[55dvh] rounded-lg" /><a href={resultUrl} download={`aversa44-${template}-${aspectRatio.replace(':', 'x')}.mp4`} className="inline-flex min-h-[44px] items-center rounded-lg bg-[#F5C538] px-4 text-sm font-bold text-[#310603]">Unduh Video MP4</a></div>}
+          {resultUrl && (
+            <div className="rounded-2xl border border-[#F5C538]/40 bg-[#250428] p-4 space-y-3">
+              <h3 className="text-base font-bold text-[#FDF39D]">Hasil Video MP4</h3>
+              <video controls playsInline src={resultUrl} className="w-full max-h-[55dvh] rounded-lg" />
+              <div className="flex flex-wrap gap-2">
+                <a href={resultUrl} download={`aversa44-${template}-${aspectRatio.replace(':', 'x')}.mp4`} className="inline-flex min-h-[44px] items-center rounded-lg bg-[#F5C538] px-4 text-sm font-bold text-[#310603]">
+                  Unduh Video MP4
+                </a>
+                <button
+                  type="button"
+                  disabled={savingCloud}
+                  onClick={() => void handleSaveMp4Cloud()}
+                  className="min-h-[44px] px-4 rounded-lg border border-[#A0D9CA]/60 text-xs font-extrabold text-[#A0D9CA] disabled:opacity-50"
+                >
+                  {savingCloud ? 'Menyimpan...' : 'Simpan MP4 ke Cloud (R2 / Lokal)'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* RIWAYAT EKSPOR MEDIA STUDIO (R2 / LOKAL) */}
+          <div className="rounded-2xl border border-[#F5C538]/30 bg-[#18021B] p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-extrabold text-[#F7D160]">Riwayat Ekspor Tersimpan ({exportHistory.length})</h3>
+              <button
+                type="button"
+                onClick={() => void loadExportHistory()}
+                className="text-[11px] font-bold text-[#A0D9CA] hover:underline"
+              >
+                Muat Ulang
+              </button>
+            </div>
+            {exportHistory.length === 0 ? (
+              <p className="text-xs text-[#FFF5D6]/65">
+                Belum ada hasil ekspor tersimpan. Gunakan tombol Simpan ke Cloud (R2 / Lokal) di atas untuk menyimpan arsip unduhan.
+              </p>
+            ) : (
+              <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+                {exportHistory.map((item) => (
+                  <div
+                    key={item.id}
+                    className="rounded-xl bg-[#250428] border border-[#F5C538]/20 p-3 flex flex-col gap-2"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-xs font-extrabold text-[#FDF39D] truncate">{item.title}</div>
+                        <div className="text-[10px] text-[#FFF5D6]/70">
+                          {item.format} • {item.aspect_ratio} • {item.storage_type === 's3' ? 'Cloud R2/S3' : 'Lokal'}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setDeleteExportTarget({ id: item.id, title: item.title })}
+                        className="px-2.5 py-1 rounded-lg bg-[#7D1B05]/80 border border-[#F5B8CB]/40 text-[10px] font-bold text-[#FFF5D6] shrink-0"
+                      >
+                        Hapus
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <a
+                        href={item.file_url}
+                        download
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-3 py-1.5 rounded-lg bg-[#F5C538] text-[#310603] text-[11px] font-extrabold"
+                      >
+                        Unduh Ulang
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => { navigator.clipboard.writeText(item.file_url); onNotify('Link ekspor disalin.'); }}
+                        className="px-3 py-1.5 rounded-lg border border-[#A0D9CA]/45 text-[11px] font-bold text-[#A0D9CA]"
+                      >
+                        Salin Link
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </AnimatedContent>
       </div>
+      <ConfirmModal
+        open={Boolean(deleteExportTarget)}
+        title={`Hapus Riwayat "${deleteExportTarget?.title || ''}"?`}
+        message="File hasil ekspor akan dihapus permanen dari riwayat dan penyimpanan (R2/S3 atau lokal)."
+        confirmLabel="Ya, Hapus Permanen"
+        onConfirm={handleDeleteExportConfirm}
+        onCancel={() => setDeleteExportTarget(null)}
+      />
     </div>
   );
 };

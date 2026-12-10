@@ -272,6 +272,7 @@ export interface MediaSponsor {
   tier: string;
   logo_url: string;
   dark_logo_url?: string | null;
+  promo_tagline?: string;
   boxed: boolean;
   is_active: boolean;
   sort_order: number;

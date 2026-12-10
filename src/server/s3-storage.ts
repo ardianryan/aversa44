@@ -38,6 +38,23 @@ export async function uploadPaymentProofToS3(
   filename: string,
   contentType: string,
 ): Promise<S3UploadResult> {
+  return uploadBufferToS3Folder(buffer, 'payments', filename, contentType);
+}
+
+export async function uploadStudioOutputToS3(
+  buffer: Buffer,
+  filename: string,
+  contentType: string,
+): Promise<S3UploadResult> {
+  return uploadBufferToS3Folder(buffer, 'studio-outputs', filename, contentType);
+}
+
+async function uploadBufferToS3Folder(
+  buffer: Buffer,
+  folder: string,
+  filename: string,
+  contentType: string,
+): Promise<S3UploadResult> {
   const endpoint = (process.env.S3_ENDPOINT || '').trim().replace(/\/+$/, '');
   const bucket = (process.env.S3_BUCKET || '').trim();
   const accessKeyId = (process.env.S3_ACCESS_KEY_ID || '').trim();
@@ -46,7 +63,7 @@ export async function uploadPaymentProofToS3(
   const pathStyle = (process.env.S3_PATH_STYLE || 'true').trim().toLowerCase() !== 'false';
   const rawPrefix = (process.env.S3_PREFIX || 'aversa-media').trim().replace(/^\/+|\/+$/g, '');
   const basePrefix = rawPrefix.replace(/\/payments$/i, '');
-  const objectKey = basePrefix ? `${basePrefix}/payments/${filename}` : `payments/${filename}`;
+  const objectKey = basePrefix ? `${basePrefix}/${folder}/${filename}` : `${folder}/${filename}`;
 
   if (!endpoint || !bucket || !accessKeyId || !secretAccessKey) {
     throw new Error('Konfigurasi penyimpanan S3 belum lengkap.');
@@ -128,4 +145,53 @@ export async function uploadPaymentProofToS3(
   }
 
   return { key: objectKey, url: publicUrl };
+}
+
+export async function deleteObjectFromS3(objectKey: string): Promise<void> {
+  const endpoint = (process.env.S3_ENDPOINT || '').trim().replace(/\/+$/, '');
+  const bucket = (process.env.S3_BUCKET || '').trim();
+  const accessKeyId = (process.env.S3_ACCESS_KEY_ID || '').trim();
+  const secretAccessKey = (process.env.S3_SECRET_ACCESS_KEY || '').trim();
+  const region = (process.env.S3_REGION || 'auto').trim();
+  const pathStyle = (process.env.S3_PATH_STYLE || 'true').trim().toLowerCase() !== 'false';
+  if (!endpoint || !bucket || !accessKeyId || !secretAccessKey || !objectKey) return;
+
+  const endpointUrl = new URL(endpoint);
+  const now = new Date();
+  const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, '');
+  const dateStamp = amzDate.slice(0, 8);
+  const payloadHash = sha256Hex('');
+  const encodedKey = encodeS3Path(objectKey);
+  const host = pathStyle ? endpointUrl.host : `${bucket}.${endpointUrl.host}`;
+  const canonicalUri = pathStyle ? `/${encodeURIComponent(bucket)}/${encodedKey}` : `/${encodedKey}`;
+  const requestUrl = `${endpointUrl.protocol}//${host}${canonicalUri}`;
+
+  const canonicalHeaders =
+    `host:${host}\n` +
+    `x-amz-content-sha256:${payloadHash}\n` +
+    `x-amz-date:${amzDate}\n`;
+  const signedHeaders = 'host;x-amz-content-sha256;x-amz-date';
+
+  const canonicalRequest = ['DELETE', canonicalUri, '', canonicalHeaders, signedHeaders, payloadHash].join('\n');
+  const credentialScope = `${dateStamp}/${region}/s3/aws4_request`;
+  const stringToSign = ['AWS4-HMAC-SHA256', amzDate, credentialScope, sha256Hex(canonicalRequest)].join('\n');
+
+  const kDate = hmacSha256(`AWS4${secretAccessKey}`, dateStamp);
+  const kRegion = hmacSha256(kDate, region);
+  const kService = hmacSha256(kRegion, 's3');
+  const kSigning = hmacSha256(kService, 'aws4_request');
+  const signature = crypto.createHmac('sha256', kSigning).update(stringToSign, 'utf8').digest('hex');
+
+  const authorization =
+    `AWS4-HMAC-SHA256 Credential=${accessKeyId}/${credentialScope}, ` +
+    `SignedHeaders=${signedHeaders}, Signature=${signature}`;
+
+  await fetch(requestUrl, {
+    method: 'DELETE',
+    headers: {
+      Authorization: authorization,
+      'x-amz-content-sha256': payloadHash,
+      'x-amz-date': amzDate,
+    },
+  }).catch(() => {});
 }
