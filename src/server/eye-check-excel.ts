@@ -26,24 +26,73 @@ export function formatOccupationLabel(code: string): string {
 }
 
 export async function buildEyeCheckWorkbookBuffer(rows: EyeCheckRegistrationRow[]): Promise<Buffer> {
+  const printedAt = new Date().toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' });
+
+  const titleCellStyle = {
+    fontWeight: 'bold' as const,
+    fontSize: 13,
+    backgroundColor: '#360538',
+    textColor: '#F7D160',
+    align: 'left' as const,
+    alignVertical: 'center' as const,
+    height: 30,
+  };
+
+  const subtitleCellStyle = {
+    fontSize: 10,
+    backgroundColor: '#FFF9EC',
+    textColor: '#1A021D',
+    align: 'left' as const,
+    alignVertical: 'center' as const,
+    height: 22,
+    bottomBorderColor: '#E09D17',
+    bottomBorderStyle: 'thin' as const,
+  };
+
   const headerStyle = {
     fontWeight: 'bold' as const,
-    backgroundColor: '#360538',
-    color: '#F7D160',
+    fontSize: 10,
+    backgroundColor: '#250428',
+    textColor: '#FDF39D',
+    align: 'center' as const,
+    alignVertical: 'center' as const,
+    borderColor: '#E09D17',
+    borderStyle: 'thin' as const,
+    height: 26,
+    wrap: true,
   };
 
   const mainSheetData: any[][] = [
     [
-      { value: 'No', ...headerStyle },
-      { value: 'Tanggal Daftar', ...headerStyle },
-      { value: 'Nama Lengkap', ...headerStyle },
-      { value: 'Nomor WhatsApp', ...headerStyle },
-      { value: 'Usia', ...headerStyle },
-      { value: 'Alamat', ...headerStyle },
-      { value: 'Status Pekerjaan', ...headerStyle },
-      { value: 'Memakai Kacamata/Softlens', ...headerStyle },
-      { value: 'Pernah Periksa Mata', ...headerStyle },
-      { value: 'Keluhan Mata', ...headerStyle },
+      {
+        type: String,
+        value: 'LAPORAN PENDAFTAR PERIKSA MATA GRATIS - AVERSA 44 SMAN 1 GEDEG x NATAMATA OPTIC',
+        columnSpan: 10,
+        ...titleCellStyle,
+      },
+      null, null, null, null, null, null, null, null, null,
+    ],
+    [
+      {
+        type: String,
+        value: `Mitra: Optik Natamata Eyewear Mojokerto | Dicetak: ${printedAt} WIB | Total Pendaftar: ${rows.length} Orang`,
+        columnSpan: 10,
+        ...subtitleCellStyle,
+      },
+      null, null, null, null, null, null, null, null, null,
+    ],
+    [],
+    [
+      { type: String, value: 'No', ...headerStyle },
+      { type: String, value: 'Tanggal Daftar', ...headerStyle },
+      { type: String, value: 'Nama Lengkap', ...headerStyle },
+      { type: String, value: 'Nomor WhatsApp', ...headerStyle },
+      { type: String, value: 'Usia', ...headerStyle },
+      { type: String, value: 'Alamat Lengkap', ...headerStyle },
+      { type: String, value: 'Status Pekerjaan', ...headerStyle },
+      { type: String, value: 'Pakai Kacamata / Softlens', ...headerStyle },
+      { type: String, value: 'Pernah Periksa Mata', ...headerStyle },
+      { type: String, value: 'Keluhan Mata', ...headerStyle },
     ],
   ];
 
@@ -77,32 +126,82 @@ export async function buildEyeCheckWorkbookBuffer(rows: EyeCheckRegistrationRow[
         : [];
     const complaintsText = complaintsRaw.length > 0 ? complaintsRaw.join(', ') : 'Tidak ada keluhan';
     const createdStr = new Date(row.created_at).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' });
+    const bg = index % 2 === 1 ? '#FAF5FF' : '#FFFFFF';
+    const baseCell = {
+      fontSize: 10,
+      backgroundColor: bg,
+      textColor: '#1A021D',
+      alignVertical: 'center' as const,
+      borderColor: '#D8C8DC',
+      borderStyle: 'thin' as const,
+    };
 
     mainSheetData.push([
-      { type: Number, value: index + 1 },
-      { type: String, value: createdStr },
-      { type: String, value: row.full_name },
-      { type: String, value: row.phone },
-      { type: Number, value: Number(row.age) },
-      { type: String, value: row.address },
-      { type: String, value: formatOccupationLabel(occKey) },
-      { type: String, value: row.uses_glasses ? 'Ya' : 'Belum' },
-      { type: String, value: row.ever_checked ? 'Sudah Pernah' : 'Belum Pernah' },
-      { type: String, value: complaintsText },
+      { type: Number, value: index + 1, ...baseCell, align: 'center' as const },
+      { type: String, value: createdStr, ...baseCell, align: 'left' as const },
+      { type: String, value: row.full_name, ...baseCell, fontWeight: 'bold' as const, align: 'left' as const, wrap: true },
+      { type: String, value: row.phone, ...baseCell, align: 'left' as const },
+      { type: Number, value: Number(row.age), ...baseCell, align: 'center' as const },
+      { type: String, value: row.address, ...baseCell, align: 'left' as const, wrap: true },
+      { type: String, value: formatOccupationLabel(occKey), ...baseCell, align: 'left' as const },
+      { type: String, value: row.uses_glasses ? 'Sudah Memakai' : 'Belum', ...baseCell, align: 'center' as const },
+      { type: String, value: row.ever_checked ? 'Sudah Pernah' : 'Belum Pernah', ...baseCell, align: 'center' as const },
+      { type: String, value: complaintsText, ...baseCell, align: 'left' as const, wrap: true },
     ]);
   });
 
+  const summaryRows = [
+    { label: 'Total Pendaftar', count: rows.length, bold: true },
+    { label: 'Pelajar SMAN 1 Gedeg', count: occupationCounts.PELAJAR_SMANSAGE, bold: false },
+    { label: 'Guru', count: occupationCounts.GURU, bold: false },
+    { label: 'Tenaga Kependidikan', count: occupationCounts.TENAGA_KEPENDIDIKAN, bold: false },
+    { label: 'Warga Sekitar', count: occupationCounts.WARGA_SEKITAR, bold: false },
+    { label: 'Lainnya', count: occupationCounts.LAINNYA, bold: false },
+    { label: 'Sudah Memakai Kacamata / Softlens', count: usesGlassesCount, bold: false },
+    { label: 'Sudah Pernah Periksa Mata Sebelumnya', count: everCheckedCount, bold: false },
+  ];
+
   const summarySheetData: any[][] = [
-    [{ value: 'Laporan Periksa Mata Gratis - AVERSA 44 x Natamata Optic', fontWeight: 'bold' as const }],
-    [{ value: 'Kategori', ...headerStyle }, { value: 'Jumlah', ...headerStyle }],
-    [{ type: String, value: 'Total Pendaftar' }, { type: Number, value: rows.length }],
-    [{ type: String, value: 'Pelajar SMAN 1 Gedeg' }, { type: Number, value: occupationCounts.PELAJAR_SMANSAGE }],
-    [{ type: String, value: 'Guru' }, { type: Number, value: occupationCounts.GURU }],
-    [{ type: String, value: 'Tenaga Kependidikan' }, { type: Number, value: occupationCounts.TENAGA_KEPENDIDIKAN }],
-    [{ type: String, value: 'Warga Sekitar' }, { type: Number, value: occupationCounts.WARGA_SEKITAR }],
-    [{ type: String, value: 'Lainnya' }, { type: Number, value: occupationCounts.LAINNYA }],
-    [{ type: String, value: 'Sudah Memakai Kacamata/Softlens' }, { type: Number, value: usesGlassesCount }],
-    [{ type: String, value: 'Sudah Pernah Periksa Sebelumnya' }, { type: Number, value: everCheckedCount }],
+    [
+      {
+        type: String,
+        value: 'RINGKASAN PERIKSA MATA GRATIS - AVERSA 44 x NATAMATA OPTIC',
+        columnSpan: 2,
+        ...titleCellStyle,
+      },
+      null,
+    ],
+    [
+      {
+        type: String,
+        value: `Dicetak: ${printedAt} WIB`,
+        columnSpan: 2,
+        ...subtitleCellStyle,
+      },
+      null,
+    ],
+    [],
+    [
+      { type: String, value: 'Kategori Data', ...headerStyle, align: 'left' as const },
+      { type: String, value: 'Jumlah (Orang)', ...headerStyle },
+    ],
+    ...summaryRows.map((item, idx) => {
+      const bg = item.bold ? '#FFF9EC' : idx % 2 === 1 ? '#FAF5FF' : '#FFFFFF';
+      const cellBase = {
+        fontSize: 10,
+        backgroundColor: bg,
+        textColor: '#1A021D',
+        fontWeight: item.bold ? ('bold' as const) : undefined,
+        alignVertical: 'center' as const,
+        borderColor: '#D8C8DC',
+        borderStyle: 'thin' as const,
+        height: 22,
+      };
+      return [
+        { type: String, value: item.label, ...cellBase, align: 'left' as const },
+        { type: Number, value: item.count, ...cellBase, align: 'center' as const },
+      ];
+    }),
   ];
 
   return await writeXlsxFile([
@@ -115,17 +214,17 @@ export async function buildEyeCheckWorkbookBuffer(rows: EyeCheckRegistrationRow[
         { width: 28 },
         { width: 18 },
         { width: 8 },
-        { width: 34 },
+        { width: 38 },
         { width: 24 },
         { width: 24 },
         { width: 22 },
-        { width: 36 },
+        { width: 38 },
       ],
     },
     {
       sheet: 'Ringkasan',
       data: summarySheetData,
-      columns: [{ width: 36 }, { width: 16 }],
+      columns: [{ width: 42 }, { width: 18 }],
     },
   ]).toBuffer();
 }

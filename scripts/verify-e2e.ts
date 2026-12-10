@@ -728,6 +728,9 @@ async function run() {
     'Admin Excel export returns valid .xlsx archive'
   );
 
+  const badExportDl = await fetch(`${BASE}/api/eye-checks/export-download?token=forged.token`);
+  assert(badExportDl.status === 401, 'Signed Natamata export download rejects forged token with HTTP 401');
+
   const eyeDelRes = await fetch(`${BASE}/api/admin/eye-checks/${eyeCreateJson.registration.id}`, {
     method: 'DELETE',
     headers: { Cookie: adminCookie },
