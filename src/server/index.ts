@@ -1934,6 +1934,33 @@ app.delete('/api/admin/coupons/:id', async (c) => {
 });
 
 // --- PERIKSA MATA GRATIS (AVERSA 44 x NATAMATA OPTIC) ---
+async function getNatamataConfig(db: { query: (sql: string, params?: any[]) => Promise<any> }) {
+  const res = await db.query('SELECT value_json FROM site_settings WHERE key = $1', ['natamata_config']);
+  const raw = res.rows[0]?.value_json || {};
+  const rawQuota = Number(raw.quotaLimit);
+  const quotaLimit = Number.isInteger(rawQuota) && rawQuota >= 1 && rawQuota <= 10000 ? rawQuota : 150;
+  return {
+    exportPin: String(raw.exportPin || '').trim(),
+    quotaLimit,
+  };
+}
+
+app.get('/api/eye-checks/status', async (c) => {
+  const [countRes, cfg] = await Promise.all([
+    pool.query('SELECT COUNT(*)::int AS cnt FROM eye_check_registrations'),
+    getNatamataConfig(pool),
+  ]);
+  const registeredCount = Number(countRes.rows[0]?.cnt || 0);
+  const remainingQuota = Math.max(0, cfg.quotaLimit - registeredCount);
+  return c.json({
+    success: true,
+    registeredCount,
+    quotaLimit: cfg.quotaLimit,
+    remainingQuota,
+    isFull: registeredCount >= cfg.quotaLimit,
+  });
+});
+
 const EyeCheckRegistrationSchema = z.object({
   turnstileToken: z.string().optional(),
   fullName: z.string().trim().min(3, 'Nama lengkap minimal 3 karakter.').max(150),
@@ -1964,8 +1991,28 @@ app.post('/api/eye-checks', async (c) => {
     return c.json({ success: false, error: 'Masukkan nomor WhatsApp Indonesia yang valid (contoh: 081234567890).' }, 400);
   }
 
+  const dbClient = await pool.connect();
   try {
-    const res = await pool.query(
+    await dbClient.query('BEGIN');
+    await dbClient.query('LOCK TABLE eye_check_registrations IN SHARE ROW EXCLUSIVE MODE');
+    const [cfg, countRes] = await Promise.all([
+      getNatamataConfig(dbClient),
+      dbClient.query('SELECT COUNT(*)::int AS cnt FROM eye_check_registrations'),
+    ]);
+    const currentCount = Number(countRes.rows[0]?.cnt || 0);
+    if (currentCount >= cfg.quotaLimit) {
+      await dbClient.query('ROLLBACK');
+      return c.json(
+        {
+          success: false,
+          code: 'QUOTA_FULL',
+          error: `Kuota pendaftaran Periksa Mata Gratis (${cfg.quotaLimit} peserta) sudah penuh.`,
+        },
+        409
+      );
+    }
+
+    const res = await dbClient.query(
       `INSERT INTO eye_check_registrations (full_name, phone, age, address, occupation_status, uses_glasses, ever_checked, eye_complaints_json)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)
        RETURNING id, full_name, phone, created_at`,
@@ -1980,18 +2027,22 @@ app.post('/api/eye-checks', async (c) => {
         JSON.stringify(d.eyeComplaints),
       ]
     );
+    await dbClient.query('COMMIT');
     return c.json({ success: true, registration: res.rows[0] }, 201);
   } catch (err: any) {
+    await dbClient.query('ROLLBACK').catch(() => {});
     if (err?.code === '23505') {
       return c.json(
         {
           success: false,
-          error: 'Nomor WhatsApp ini sudah terdaftar untuk Periksa Mata Gratis. Satu nomor hanya dapat digunakan satu kali.',
+          error: 'Nomor WhatsApp ini sudah terdaftar untuk Periksa Mata Gratis.',
         },
         409
       );
     }
     throw err;
+  } finally {
+    dbClient.release();
   }
 });
 
@@ -2034,9 +2085,9 @@ app.get('/api/eye-checks/export-download', async (c) => {
 app.get('/api/admin/eye-checks', async (c) => {
   const auth = requireRoles(c, ['ADMIN']);
   if (auth instanceof Response) return auth;
-  const [rowsRes, cfgRes] = await Promise.all([
+  const [rowsRes, cfg] = await Promise.all([
     pool.query('SELECT * FROM eye_check_registrations ORDER BY created_at DESC, id DESC'),
-    pool.query('SELECT value_json FROM site_settings WHERE key = $1', ['natamata_config']),
+    getNatamataConfig(pool),
   ]);
   const rows = rowsRes.rows;
   const summary = {
@@ -2053,7 +2104,8 @@ app.get('/api/admin/eye-checks', async (c) => {
     success: true,
     registrations: rows,
     summary,
-    exportPin: String(cfgRes.rows[0]?.value_json?.exportPin || ''),
+    exportPin: cfg.exportPin,
+    quotaLimit: cfg.quotaLimit,
   });
 });
 
@@ -2071,13 +2123,49 @@ app.put('/api/admin/eye-checks/pin', async (c) => {
   if (!parsed.success) {
     return c.json({ success: false, error: parsed.error.issues[0]?.message || 'Format PIN tidak valid.' }, 400);
   }
+  const cur = await getNatamataConfig(pool);
   await pool.query(
     `INSERT INTO site_settings (key, value_json, updated_at)
      VALUES ('natamata_config', $1::jsonb, NOW())
      ON CONFLICT (key) DO UPDATE SET value_json = EXCLUDED.value_json, updated_at = NOW()`,
-    [JSON.stringify({ exportPin: parsed.data.exportPin })]
+    [JSON.stringify({ exportPin: parsed.data.exportPin, quotaLimit: cur.quotaLimit })]
   );
-  return c.json({ success: true, exportPin: parsed.data.exportPin });
+  return c.json({ success: true, exportPin: parsed.data.exportPin, quotaLimit: cur.quotaLimit });
+});
+
+app.put('/api/admin/eye-checks/settings', async (c) => {
+  const auth = requireRoles(c, ['ADMIN']);
+  if (auth instanceof Response) return auth;
+  const body = await c.req.json().catch(() => ({}));
+  const parsed = z
+    .object({
+      exportPin: z
+        .string()
+        .trim()
+        .refine(
+          (val) => val === '' || /^[A-Za-z0-9_-]{4,24}$/.test(val),
+          'PIN harus 4-24 karakter huruf, angka, garis bawah, atau tanda hubung.'
+        )
+        .optional(),
+      quotaLimit: z.number().int().min(1, 'Kuota minimal 1 peserta.').max(10000, 'Kuota maksimal 10.000 peserta.').optional(),
+    })
+    .safeParse({
+      ...body,
+      quotaLimit: body?.quotaLimit !== undefined ? Number(body.quotaLimit) : undefined,
+    });
+  if (!parsed.success) {
+    return c.json({ success: false, error: parsed.error.issues[0]?.message || 'Pengaturan tidak valid.' }, 400);
+  }
+  const cur = await getNatamataConfig(pool);
+  const nextPin = parsed.data.exportPin !== undefined ? parsed.data.exportPin : cur.exportPin;
+  const nextQuota = parsed.data.quotaLimit !== undefined ? parsed.data.quotaLimit : cur.quotaLimit;
+  await pool.query(
+    `INSERT INTO site_settings (key, value_json, updated_at)
+     VALUES ('natamata_config', $1::jsonb, NOW())
+     ON CONFLICT (key) DO UPDATE SET value_json = EXCLUDED.value_json, updated_at = NOW()`,
+    [JSON.stringify({ exportPin: nextPin, quotaLimit: nextQuota })]
+  );
+  return c.json({ success: true, exportPin: nextPin, quotaLimit: nextQuota });
 });
 
 app.delete('/api/admin/eye-checks/:id', async (c) => {

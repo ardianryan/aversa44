@@ -3187,6 +3187,7 @@ export const OfficeEyeChecksView: React.FC<CmsCommonProps> = ({ onNotify }) => {
   const [registrations, setRegistrations] = useState<any[]>([]);
   const [summary, setSummary] = useState<any>({ total: 0, pelajar: 0, guru: 0, tendik: 0, warga: 0, lainnya: 0, usesGlasses: 0 });
   const [exportPin, setExportPin] = useState('');
+  const [quotaLimit, setQuotaLimit] = useState('150');
   const [savingPin, setSavingPin] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<{ id: number; name: string } | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
@@ -3200,6 +3201,7 @@ export const OfficeEyeChecksView: React.FC<CmsCommonProps> = ({ onNotify }) => {
         setRegistrations(data.registrations || []);
         setSummary(data.summary || { total: 0 });
         setExportPin(data.exportPin || '');
+        setQuotaLimit(String(data.quotaLimit ?? 150));
       }
     } catch {
       onNotify('Gagal memuat data pendaftar Periksa Mata.', true);
@@ -3212,22 +3214,26 @@ export const OfficeEyeChecksView: React.FC<CmsCommonProps> = ({ onNotify }) => {
     void loadEyeChecks();
   }, []);
 
-  const handleSavePin = async (e: React.FormEvent) => {
+  const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     setSavingPin(true);
     try {
-      const res = await fetch('/api/admin/eye-checks/pin', {
+      const res = await fetch('/api/admin/eye-checks/settings', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ exportPin: exportPin.trim() }),
+        body: JSON.stringify({
+          exportPin: exportPin.trim(),
+          quotaLimit: Number(quotaLimit) || 150,
+        }),
       });
       const data = await res.json();
       if (!res.ok) {
-        onNotify(data.error || 'Gagal menyimpan PIN ekspor.', true);
+        onNotify(data.error || 'Gagal menyimpan pengaturan Natamata.', true);
         return;
       }
-      setExportPin(data.exportPin);
-      onNotify('PIN ekspor WhatsApp Natamata berhasil disimpan.');
+      setExportPin(data.exportPin || '');
+      setQuotaLimit(String(data.quotaLimit ?? 150));
+      onNotify('Kuota pendaftar & PIN ekspor WhatsApp berhasil disimpan.');
     } catch {
       onNotify('Gagal terhubung ke server.', true);
     } finally {
@@ -3273,7 +3279,7 @@ export const OfficeEyeChecksView: React.FC<CmsCommonProps> = ({ onNotify }) => {
       {/* Ringkasan Statistik */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         {[
-          { label: 'Total Pendaftar', val: summary.total ?? 0, accent: 'text-[#F5C538]' },
+          { label: `Terisi / Kuota (${quotaLimit})`, val: `${summary.total ?? 0} / ${quotaLimit}`, accent: 'text-[#F5C538]' },
           { label: 'Pelajar SMAN 1 Gedeg', val: summary.pelajar ?? 0, accent: 'text-[#A0D9CA]' },
           { label: 'Guru & Tendik', val: (summary.guru ?? 0) + (summary.tendik ?? 0), accent: 'text-[#FDF39D]' },
           { label: 'Warga & Lainnya', val: (summary.warga ?? 0) + (summary.lainnya ?? 0), accent: 'text-[#F5B8CB]' },
@@ -3285,33 +3291,55 @@ export const OfficeEyeChecksView: React.FC<CmsCommonProps> = ({ onNotify }) => {
         ))}
       </div>
 
-      {/* Pengaturan PIN Export WhatsApp */}
+      {/* Pengaturan Kuota & PIN Export WhatsApp */}
       <form
-        onSubmit={handleSavePin}
-        className="rounded-2xl bg-[#250428] border border-[#F5C538]/30 p-5 space-y-3"
+        onSubmit={handleSaveSettings}
+        className="rounded-2xl bg-[#250428] border border-[#F5C538]/30 p-5 space-y-4"
       >
         <div>
-          <h3 className="text-sm font-extrabold text-[#F7D160]">PIN Ekspor WhatsApp (EXPORT NATAMATA)</h3>
+          <h3 className="text-sm font-extrabold text-[#F7D160]">Pengaturan Kuota &amp; PIN Ekspor WhatsApp</h3>
           <p className="text-xs text-[#FFF5D6]/80 mt-0.5">
-            Siapa pun yang mengirim pesan <code className="px-1.5 py-0.5 rounded bg-[#1A021D] text-[#A0D9CA]">EXPORT NATAMATA &lt;PIN&gt;</code> ke bot WhatsApp AVERSA 44 akan langsung menerima file Excel laporan pendaftar terbaru.
+            Atur batas kuota pendaftar (default 150) dan PIN untuk perintah WhatsApp <code className="px-1.5 py-0.5 rounded bg-[#1A021D] text-[#A0D9CA]">EXPORT NATAMATA &lt;PIN&gt;</code>.
           </p>
         </div>
-        <div className="flex flex-col sm:flex-row gap-2.5">
-          <input
-            type="text"
-            required
-            value={exportPin}
-            onChange={(e) => setExportPin(e.target.value)}
-            placeholder="Masukkan PIN 4-24 karakter (mis. NMT4426)"
-            className="flex-1 min-h-[44px] px-3.5 rounded-xl bg-[#1A021D] border border-[#F5C538]/35 text-sm font-mono text-[#FFF5D6]"
-          />
-          <button
-            type="submit"
-            disabled={savingPin}
-            className="min-h-[44px] px-5 rounded-xl bg-[#310603] border border-[#F5C538]/60 text-xs font-extrabold text-[#FDF39D] disabled:opacity-50"
-          >
-            {savingPin ? 'Menyimpan...' : 'Simpan PIN Ekspor'}
-          </button>
+        <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
+          <div className="sm:col-span-4">
+            <label htmlFor="eye-quota-limit" className="block text-[11px] font-bold text-[#F7D160] mb-1">
+              Kuota Maksimal Pendaftar
+            </label>
+            <input
+              id="eye-quota-limit"
+              type="number"
+              min={1}
+              max={10000}
+              required
+              value={quotaLimit}
+              onChange={(e) => setQuotaLimit(e.target.value)}
+              className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#1A021D] border border-[#F5C538]/35 text-sm font-bold text-[#FFF5D6]"
+            />
+          </div>
+          <div className="sm:col-span-5">
+            <label htmlFor="eye-export-pin" className="block text-[11px] font-bold text-[#F7D160] mb-1">
+              PIN Ekspor WhatsApp
+            </label>
+            <input
+              id="eye-export-pin"
+              type="text"
+              value={exportPin}
+              onChange={(e) => setExportPin(e.target.value)}
+              placeholder="Masukkan PIN 4-24 karakter (mis. NMT4426)"
+              className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#1A021D] border border-[#F5C538]/35 text-sm font-mono text-[#FFF5D6]"
+            />
+          </div>
+          <div className="sm:col-span-3">
+            <button
+              type="submit"
+              disabled={savingPin}
+              className="w-full min-h-[44px] px-5 rounded-xl bg-[#310603] border border-[#F5C538]/60 text-xs font-extrabold text-[#FDF39D] disabled:opacity-50"
+            >
+              {savingPin ? 'Menyimpan...' : 'Simpan Pengaturan'}
+            </button>
+          </div>
         </div>
       </form>
 

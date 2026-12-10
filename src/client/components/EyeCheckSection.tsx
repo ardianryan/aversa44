@@ -38,6 +38,33 @@ export const EyeCheckSection: React.FC = () => {
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [submitted, setSubmitted] = useState(false);
+  const [quotaStatus, setQuotaStatus] = useState<{
+    registeredCount: number;
+    quotaLimit: number;
+    remainingQuota: number;
+    isFull: boolean;
+  } | null>(null);
+
+  const loadStatus = async () => {
+    try {
+      const res = await fetch('/api/eye-checks/status');
+      const data = await res.json();
+      if (res.ok && data.success) {
+        setQuotaStatus({
+          registeredCount: Number(data.registeredCount || 0),
+          quotaLimit: Number(data.quotaLimit || 150),
+          remainingQuota: Number(data.remainingQuota ?? 150),
+          isFull: Boolean(data.isFull),
+        });
+      }
+    } catch {
+      // Non-fatal
+    }
+  };
+
+  React.useEffect(() => {
+    void loadStatus();
+  }, []);
 
   const toggleComplaint = (label: string) => {
     setEyeComplaints((prev) => {
@@ -81,9 +108,11 @@ export const EyeCheckSection: React.FC = () => {
       if (!res.ok) {
         setErrorMsg(data.error || 'Pendaftaran belum dapat diproses. Periksa kembali data Anda.');
         setTurnstileReset((k) => k + 1);
+        if (data.code === 'QUOTA_FULL') void loadStatus();
         return;
       }
       setSubmitted(true);
+      void loadStatus();
     } catch {
       setErrorMsg('Gagal terhubung ke server. Silakan coba beberapa saat lagi.');
       setTurnstileReset((k) => k + 1);
@@ -152,7 +181,22 @@ export const EyeCheckSection: React.FC = () => {
               Jl. Mojopahit No. 217, Mergelo, Sentanan, Kec. Magersari, Kota Mojokerto
             </span>
           </div>
-          <span className="font-mono font-bold text-[#F5C538] shrink-0">0851 3333 7676</span>
+          <div className="flex items-center gap-3 shrink-0">
+            {quotaStatus && (
+              <span
+                className={`px-2.5 py-1 rounded-full font-extrabold text-[11px] border ${
+                  quotaStatus.isFull
+                    ? 'bg-[#310603] border-[#F5B8CB]/55 text-[#F5B8CB]'
+                    : 'bg-[#0D9488]/20 border-[#A0D9CA]/45 text-[#A0D9CA]'
+                }`}
+              >
+                {quotaStatus.isFull
+                  ? 'Kuota Penuh'
+                  : `Sisa Kuota: ${quotaStatus.remainingQuota} / ${quotaStatus.quotaLimit}`}
+              </span>
+            )}
+            <span className="font-mono font-bold text-[#F5C538]">0851 3333 7676</span>
+          </div>
         </div>
       </div>
 
@@ -169,6 +213,18 @@ export const EyeCheckSection: React.FC = () => {
           </h2>
           <p className="text-sm sm:text-base text-[#FFF5D6]/90 max-w-xl mx-auto leading-relaxed">
             Data pendaftaran dan keluhan mata Anda telah tercatat untuk layanan Periksa Mata Gratis bersama Natamata Optic. Silakan hadir sesuai jadwal kegiatan AVERSA 44 di SMA Negeri 1 Gedeg.
+          </p>
+        </div>
+      ) : quotaStatus?.isFull ? (
+        <div
+          role="status"
+          className="rounded-3xl bg-[#250428] border border-[#F5C538]/40 p-8 sm:p-10 text-center space-y-3 shadow-2xl"
+        >
+          <h2 className="font-ceremonial text-2xl font-black text-[#F7D160]">
+            Kuota Pendaftaran Telah Penuh
+          </h2>
+          <p className="text-sm text-[#FFF5D6]/85 max-w-lg mx-auto leading-relaxed">
+            Seluruh {quotaStatus.quotaLimit} kuota Periksa Mata Gratis bersama Natamata Optic telah terisi. Terima kasih atas antusiasme Anda.
           </p>
         </div>
       ) : (

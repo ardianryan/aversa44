@@ -712,12 +712,39 @@ async function run() {
   });
   assert(eyeDupRes.status === 409, 'Duplicate phone number rejected with HTTP 409 on /api/eye-checks');
 
-  const eyePinRes = await fetch(`${BASE}/api/admin/eye-checks/pin`, {
+  const eyePinRes = await fetch(`${BASE}/api/admin/eye-checks/settings`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
-    body: JSON.stringify({ exportPin: 'NMT44E2E' }),
+    body: JSON.stringify({ exportPin: 'NMT44E2E', quotaLimit: 1 }),
   });
-  assert(eyePinRes.status === 200, 'Admin configures Natamata WhatsApp export PIN');
+  assert(eyePinRes.status === 200, 'Admin configures Natamata WhatsApp export PIN & quotaLimit');
+
+  const eyeStatusRes = await fetch(`${BASE}/api/eye-checks/status`);
+  const eyeStatusJson = await eyeStatusRes.json();
+  assert(eyeStatusRes.status === 200 && eyeStatusJson.isFull === true, 'Public /api/eye-checks/status reflects full quota');
+
+  const eyeFullRes = await fetch(`${BASE}/api/eye-checks`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      fullName: 'Nadia Kuota Penuh',
+      phone: `0856${(Date.now() + 1).toString().slice(-8)}`,
+      age: 18,
+      address: 'Jl. Raya Pendidikan No. 55, Gedeg',
+      occupationStatus: 'PELAJAR_SMANSAGE',
+      usesGlasses: false,
+      everChecked: false,
+      eyeComplaints: [],
+    }),
+  });
+  const eyeFullJson = await eyeFullRes.json();
+  assert(eyeFullRes.status === 409 && eyeFullJson.code === 'QUOTA_FULL', 'Registration blocked with HTTP 409 QUOTA_FULL when quota is full');
+
+  await fetch(`${BASE}/api/admin/eye-checks/settings`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+    body: JSON.stringify({ quotaLimit: 150 }),
+  });
 
   const eyeExportRes = await fetch(`${BASE}/api/admin/eye-checks/export`, {
     headers: { Cookie: adminCookie },
