@@ -3170,3 +3170,218 @@ export const OfficeCouponsCmsView: React.FC<CmsCommonProps> = ({ adminData, onRe
     </div>
   );
 };
+
+// ---------------------------------------------------------------------------
+// 12. PERIKSA MATA GRATIS (NATAMATA OPTIC) + EXCEL & WA EXPORT PIN
+// ---------------------------------------------------------------------------
+const EYE_OCCUPATION_LABELS: Record<string, string> = {
+  PELAJAR_SMANSAGE: 'Pelajar SMAN 1 Gedeg',
+  GURU: 'Guru',
+  TENAGA_KEPENDIDIKAN: 'Tenaga Kependidikan',
+  WARGA_SEKITAR: 'Warga Sekitar',
+  LAINNYA: 'Lainnya',
+};
+
+export const OfficeEyeChecksView: React.FC<CmsCommonProps> = ({ onNotify }) => {
+  const [loading, setLoading] = useState(true);
+  const [registrations, setRegistrations] = useState<any[]>([]);
+  const [summary, setSummary] = useState<any>({ total: 0, pelajar: 0, guru: 0, tendik: 0, warga: 0, lainnya: 0, usesGlasses: 0 });
+  const [exportPin, setExportPin] = useState('');
+  const [savingPin, setSavingPin] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<{ id: number; name: string } | null>(null);
+  const [searchTerm, setSearchTerm] = useState('');
+
+  const loadEyeChecks = async () => {
+    setLoading(true);
+    try {
+      const res = await fetch('/api/admin/eye-checks');
+      const data = await res.json();
+      if (res.ok && data.success) {
+        setRegistrations(data.registrations || []);
+        setSummary(data.summary || { total: 0 });
+        setExportPin(data.exportPin || '');
+      }
+    } catch {
+      onNotify('Gagal memuat data pendaftar Periksa Mata.', true);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  React.useEffect(() => {
+    void loadEyeChecks();
+  }, []);
+
+  const handleSavePin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingPin(true);
+    try {
+      const res = await fetch('/api/admin/eye-checks/pin', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ exportPin: exportPin.trim() }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        onNotify(data.error || 'Gagal menyimpan PIN ekspor.', true);
+        return;
+      }
+      setExportPin(data.exportPin);
+      onNotify('PIN ekspor WhatsApp Natamata berhasil disimpan.');
+    } catch {
+      onNotify('Gagal terhubung ke server.', true);
+    } finally {
+      setSavingPin(false);
+    }
+  };
+
+  const handleDeleteConfirm = async () => {
+    if (!deleteTarget) return;
+    await fetch(`/api/admin/eye-checks/${deleteTarget.id}`, { method: 'DELETE' });
+    setDeleteTarget(null);
+    onNotify('Data pendaftar dihapus.');
+    await loadEyeChecks();
+  };
+
+  const filtered = registrations.filter((r) => {
+    const q = searchTerm.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      String(r.full_name || '').toLowerCase().includes(q) ||
+      String(r.phone || '').toLowerCase().includes(q) ||
+      String(r.address || '').toLowerCase().includes(q)
+    );
+  });
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-xl font-black text-[#F7D160]">Periksa Mata Gratis (Natamata Optic)</h2>
+          <p className="text-xs text-[#FFF5D6]/80">
+            Pantau pendaftar pemeriksaan mata, atur PIN ekspor WhatsApp, dan unduh laporan Excel (.xlsx).
+          </p>
+        </div>
+        <a
+          href="/api/admin/eye-checks/export"
+          className="inline-flex items-center justify-center min-h-[44px] px-4 py-2 rounded-xl bg-gradient-to-r from-[#E09D17] to-[#F5C538] text-[#310603] text-xs font-extrabold shadow-lg shadow-[#F5C538]/15"
+        >
+          Unduh Excel (.xlsx)
+        </a>
+      </div>
+
+      {/* Ringkasan Statistik */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        {[
+          { label: 'Total Pendaftar', val: summary.total ?? 0, accent: 'text-[#F5C538]' },
+          { label: 'Pelajar SMAN 1 Gedeg', val: summary.pelajar ?? 0, accent: 'text-[#A0D9CA]' },
+          { label: 'Guru & Tendik', val: (summary.guru ?? 0) + (summary.tendik ?? 0), accent: 'text-[#FDF39D]' },
+          { label: 'Warga & Lainnya', val: (summary.warga ?? 0) + (summary.lainnya ?? 0), accent: 'text-[#F5B8CB]' },
+        ].map((card) => (
+          <div key={card.label} className="rounded-2xl bg-[#250428] border border-[#F5C538]/25 p-4">
+            <div className="text-[11px] font-bold text-[#FFF5D6]/70">{card.label}</div>
+            <div className={`text-2xl font-black mt-1 ${card.accent}`}>{card.val}</div>
+          </div>
+        ))}
+      </div>
+
+      {/* Pengaturan PIN Export WhatsApp */}
+      <form
+        onSubmit={handleSavePin}
+        className="rounded-2xl bg-[#250428] border border-[#F5C538]/30 p-5 space-y-3"
+      >
+        <div>
+          <h3 className="text-sm font-extrabold text-[#F7D160]">PIN Ekspor WhatsApp (EXPORT NATAMATA)</h3>
+          <p className="text-xs text-[#FFF5D6]/80 mt-0.5">
+            Siapa pun yang mengirim pesan <code className="px-1.5 py-0.5 rounded bg-[#1A021D] text-[#A0D9CA]">EXPORT NATAMATA &lt;PIN&gt;</code> ke bot WhatsApp AVERSA 44 akan langsung menerima file Excel laporan pendaftar terbaru.
+          </p>
+        </div>
+        <div className="flex flex-col sm:flex-row gap-2.5">
+          <input
+            type="text"
+            required
+            value={exportPin}
+            onChange={(e) => setExportPin(e.target.value)}
+            placeholder="Masukkan PIN 4-24 karakter (mis. NMT4426)"
+            className="flex-1 min-h-[44px] px-3.5 rounded-xl bg-[#1A021D] border border-[#F5C538]/35 text-sm font-mono text-[#FFF5D6]"
+          />
+          <button
+            type="submit"
+            disabled={savingPin}
+            className="min-h-[44px] px-5 rounded-xl bg-[#310603] border border-[#F5C538]/60 text-xs font-extrabold text-[#FDF39D] disabled:opacity-50"
+          >
+            {savingPin ? 'Menyimpan...' : 'Simpan PIN Ekspor'}
+          </button>
+        </div>
+      </form>
+
+      {/* Pencarian & Tabel Pendaftar */}
+      <div className="rounded-2xl bg-[#250428] border border-[#F5C538]/25 p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h3 className="text-sm font-extrabold text-[#FDF39D]">
+            Daftar Pendaftar ({filtered.length})
+          </h3>
+          <input
+            type="search"
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+            placeholder="Cari nama, nomor WA, atau alamat..."
+            className="w-full sm:w-72 min-h-[40px] px-3.5 rounded-xl bg-[#1A021D] border border-[#F5C538]/30 text-xs text-[#FFF5D6]"
+          />
+        </div>
+
+        {loading ? (
+          <div className="py-8 text-center text-xs text-[#FFF5D6]/70">Memuat data pendaftar...</div>
+        ) : filtered.length === 0 ? (
+          <div className="py-8 text-center text-xs text-[#FFF5D6]/70">Belum ada pendaftar yang cocok.</div>
+        ) : (
+          <div className="space-y-3">
+            {filtered.map((row) => {
+              const complaints: string[] = Array.isArray(row.eye_complaints_json) ? row.eye_complaints_json : [];
+              return (
+                <div
+                  key={row.id}
+                  className="rounded-xl bg-[#1A021D] border border-[#F5C538]/20 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                >
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-extrabold text-[#FDF39D]">{row.full_name}</span>
+                      <span className="px-2 py-0.5 rounded-full bg-[#310603] border border-[#F5C538]/40 text-[10px] font-bold text-[#F5C538]">
+                        {EYE_OCCUPATION_LABELS[row.occupation_status] || row.occupation_status}
+                      </span>
+                      <span className="text-[11px] text-[#A0D9CA] font-mono">{row.phone}</span>
+                    </div>
+                    <div className="text-xs text-[#FFF5D6]/80">
+                      Usia {row.age} th • {row.address}
+                    </div>
+                    <div className="text-[11px] text-[#FFF5D6]/70">
+                      Kacamata/Softlens: <strong>{row.uses_glasses ? 'Ya' : 'Belum'}</strong> • Pernah Periksa:{' '}
+                      <strong>{row.ever_checked ? 'Sudah Pernah' : 'Belum Pernah'}</strong> • Keluhan:{' '}
+                      <strong>{complaints.length > 0 ? complaints.join(', ') : 'Tidak ada keluhan'}</strong>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setDeleteTarget({ id: row.id, name: row.full_name })}
+                    className="min-h-[40px] px-3.5 rounded-xl bg-[#7D1B05]/80 border border-[#F5B8CB]/40 text-xs font-bold text-[#FFF5D6] shrink-0"
+                  >
+                    Hapus
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      <ConfirmModal
+        open={Boolean(deleteTarget)}
+        title={`Hapus Pendaftar ${deleteTarget?.name || ''}?`}
+        message="Data pendaftar yang dihapus akan dikeluarkan dari laporan Excel."
+        confirmLabel="Ya, Hapus Data"
+        onConfirm={handleDeleteConfirm}
+        onCancel={() => setDeleteTarget(null)}
+      />
+    </div>
+  );
+};

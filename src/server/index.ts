@@ -1,7 +1,8 @@
 import { sealCloudSecret } from './security/cloud-secrets.ts';
 import { getConnInfo } from '@hono/node-server/conninfo';
 import { isAllowedOrigin, isPrivateOrTailscaleIp, normalizeIp, resolveChallengeHostname, resolveClientIp, verifyTurnstile } from './security/edge.ts';
-import { sendWalletReply, sendWhatsappMedia, sendWhatsappText } from './wallet-replies.ts';
+import { sendWalletReply, sendWhatsappDocument, sendWhatsappMedia, sendWhatsappText } from './wallet-replies.ts';
+import { buildEyeCheckWorkbookBuffer } from './eye-check-excel.ts';
 import { isS3Configured, uploadPaymentProofToS3 } from './s3-storage.ts';
 import { normalizePhone, otpDigest, signWalletAccess, verifyWalletAccess } from './wallet-auth.ts';
 import 'dotenv/config';
@@ -962,6 +963,54 @@ app.post('/api/webhooks/whatsapp', async (c) => {
     return c.json({ success: true });
   }
 
+  // 1b) Natamata Optic WhatsApp Excel Export: EXPORT NATAMATA <PIN>
+  const exportCmd = /^EXPORT\s+NATAMATA\s+([A-Za-z0-9_-]{4,24})$/i.exec(bodyText);
+  if (exportCmd) {
+    const providedPin = exportCmd[1].trim();
+    const cfgRes = await pool.query('SELECT value_json FROM site_settings WHERE key = $1', ['natamata_config']);
+    const expectedPin = String(cfgRes.rows[0]?.value_json?.exportPin || '').trim();
+    const client = await pool.connect();
+    let isNew = false;
+    try {
+      const receipt = await client.query(
+        'INSERT INTO wallet_webhook_receipts (session_id, message_id) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING message_id',
+        [String(data.session_id || data.device_id || ''), messageId]
+      );
+      isNew = Boolean(receipt.rowCount);
+    } finally {
+      client.release();
+    }
+    if (!isNew) return c.json({ success: true });
+
+    const providedHash = crypto.createHash('sha256').update(providedPin).digest();
+    const expectedHash = crypto.createHash('sha256').update(expectedPin).digest();
+    if (!expectedPin || !crypto.timingSafeEqual(providedHash, expectedHash)) {
+      try {
+        await sendWhatsappText(phone, 'PIN ekspor Natamata tidak valid atau belum diatur di panel Admin.');
+      } catch {
+        console.error('[wa export] invalid pin reply failed');
+      }
+      return c.json({ success: true });
+    }
+
+    const regRes = await pool.query('SELECT * FROM eye_check_registrations ORDER BY created_at DESC, id DESC');
+    const xlsxBuf = await buildEyeCheckWorkbookBuffer(regRes.rows);
+    const filename = `Laporan-Periksa-Mata-Natamata-${new Date().toISOString().slice(0, 10)}.xlsx`;
+    const tokenPayload = Buffer.from(JSON.stringify({ exp: Date.now() + 15 * 60 * 1000, scope: 'natamata_export' })).toString('base64url');
+    const tokenSig = crypto
+      .createHmac('sha256', process.env.TICKET_HMAC_SECRET || 'local_dev_hmac_secret')
+      .update(tokenPayload)
+      .digest('base64url');
+    const fallbackUrl = `${PUBLIC_SITE_URL}/api/eye-checks/export-download?token=${tokenPayload}.${tokenSig}`;
+    const caption = `Laporan Pendaftar Periksa Mata Gratis (AVERSA 44 x Natamata Optic). Total pendaftar: ${regRes.rows.length} orang.`;
+    try {
+      await sendWhatsappDocument(phone, xlsxBuf, filename, caption, fallbackUrl);
+    } catch {
+      console.error('[wa export] send document failed');
+    }
+    return c.json({ success: true });
+  }
+
   // 2) Customer wallet OTP verification: VERIFIKASI AVERSA <challenge>
   const match = /^VERIFIKASI AVERSA ([a-f0-9]{36})$/i.exec(bodyText);
   if (!match) { diagnostic('message format ignored'); return c.json({ success: true }); }
@@ -1882,6 +1931,178 @@ app.delete('/api/admin/coupons/:id', async (c) => {
   const id = Number(c.req.param('id'));
   await pool.query('DELETE FROM coupons WHERE id = $1', [id]);
   return c.json({ success: true, deleted: true });
+});
+
+// --- PERIKSA MATA GRATIS (AVERSA 44 x NATAMATA OPTIC) ---
+const EyeCheckRegistrationSchema = z.object({
+  turnstileToken: z.string().optional(),
+  fullName: z.string().trim().min(3, 'Nama lengkap minimal 3 karakter.').max(150),
+  phone: z.string().trim().min(9, 'Nomor WhatsApp tidak valid.').max(30),
+  age: z.number().int().min(5, 'Usia minimal 5 tahun.').max(120, 'Usia maksimal 120 tahun.'),
+  address: z.string().trim().min(5, 'Alamat lengkap wajib diisi.').max(400),
+  occupationStatus: z.enum(['PELAJAR_SMANSAGE', 'GURU', 'TENAGA_KEPENDIDIKAN', 'WARGA_SEKITAR', 'LAINNYA']),
+  usesGlasses: z.boolean(),
+  everChecked: z.boolean(),
+  eyeComplaints: z.array(z.string().trim().min(1).max(80)).max(10).default([]),
+});
+
+app.post('/api/eye-checks', async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  const challengeError = await checkChallenge(c, (body as any)?.turnstileToken, 'eye_check');
+  if (challengeError) return challengeError;
+
+  const parsed = EyeCheckRegistrationSchema.safeParse({
+    ...body,
+    age: Number((body as any)?.age),
+  });
+  if (!parsed.success) {
+    return c.json({ success: false, error: parsed.error.issues[0]?.message || 'Data pendaftaran belum lengkap.' }, 400);
+  }
+  const d = parsed.data;
+  const normalizedPhone = normalizePhone(d.phone);
+  if (!normalizedPhone) {
+    return c.json({ success: false, error: 'Masukkan nomor WhatsApp Indonesia yang valid (contoh: 081234567890).' }, 400);
+  }
+
+  try {
+    const res = await pool.query(
+      `INSERT INTO eye_check_registrations (full_name, phone, age, address, occupation_status, uses_glasses, ever_checked, eye_complaints_json)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)
+       RETURNING id, full_name, phone, created_at`,
+      [
+        d.fullName,
+        normalizedPhone,
+        d.age,
+        d.address,
+        d.occupationStatus,
+        d.usesGlasses,
+        d.everChecked,
+        JSON.stringify(d.eyeComplaints),
+      ]
+    );
+    return c.json({ success: true, registration: res.rows[0] }, 201);
+  } catch (err: any) {
+    if (err?.code === '23505') {
+      return c.json(
+        {
+          success: false,
+          error: 'Nomor WhatsApp ini sudah terdaftar untuk Periksa Mata Gratis. Satu nomor hanya dapat digunakan satu kali.',
+        },
+        409
+      );
+    }
+    throw err;
+  }
+});
+
+app.get('/api/eye-checks/export-download', async (c) => {
+  const rawToken = String(c.req.query('token') || '');
+  const parts = rawToken.split('.');
+  if (parts.length !== 2) return c.json({ success: false, error: 'Tautan unduhan tidak valid.' }, 401);
+  const [payloadB64, sigB64] = parts;
+  const expectedSig = crypto
+    .createHmac('sha256', process.env.TICKET_HMAC_SECRET || 'local_dev_hmac_secret')
+    .update(payloadB64)
+    .digest('base64url');
+  const a = Buffer.from(sigB64);
+  const b = Buffer.from(expectedSig);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    return c.json({ success: false, error: 'Tautan unduhan tidak valid.' }, 401);
+  }
+  try {
+    const parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
+    if (parsed.scope !== 'natamata_export' || typeof parsed.exp !== 'number' || Date.now() > parsed.exp) {
+      return c.json({ success: false, error: 'Tautan unduhan sudah kedaluwarsa.' }, 410);
+    }
+  } catch {
+    return c.json({ success: false, error: 'Tautan unduhan tidak valid.' }, 401);
+  }
+
+  const regRes = await pool.query('SELECT * FROM eye_check_registrations ORDER BY created_at DESC, id DESC');
+  const xlsxBuf = await buildEyeCheckWorkbookBuffer(regRes.rows);
+  const filename = `Laporan-Periksa-Mata-Natamata-${new Date().toISOString().slice(0, 10)}.xlsx`;
+  return new Response(new Uint8Array(xlsxBuf), {
+    status: 200,
+    headers: {
+      'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'Content-Disposition': `attachment; filename="${filename}"`,
+      'Cache-Control': 'no-store',
+    },
+  });
+});
+
+app.get('/api/admin/eye-checks', async (c) => {
+  const auth = requireRoles(c, ['ADMIN']);
+  if (auth instanceof Response) return auth;
+  const [rowsRes, cfgRes] = await Promise.all([
+    pool.query('SELECT * FROM eye_check_registrations ORDER BY created_at DESC, id DESC'),
+    pool.query('SELECT value_json FROM site_settings WHERE key = $1', ['natamata_config']),
+  ]);
+  const rows = rowsRes.rows;
+  const summary = {
+    total: rows.length,
+    pelajar: rows.filter((r: any) => r.occupation_status === 'PELAJAR_SMANSAGE').length,
+    guru: rows.filter((r: any) => r.occupation_status === 'GURU').length,
+    tendik: rows.filter((r: any) => r.occupation_status === 'TENAGA_KEPENDIDIKAN').length,
+    warga: rows.filter((r: any) => r.occupation_status === 'WARGA_SEKITAR').length,
+    lainnya: rows.filter((r: any) => r.occupation_status === 'LAINNYA').length,
+    usesGlasses: rows.filter((r: any) => r.uses_glasses).length,
+    everChecked: rows.filter((r: any) => r.ever_checked).length,
+  };
+  return c.json({
+    success: true,
+    registrations: rows,
+    summary,
+    exportPin: String(cfgRes.rows[0]?.value_json?.exportPin || ''),
+  });
+});
+
+app.put('/api/admin/eye-checks/pin', async (c) => {
+  const auth = requireRoles(c, ['ADMIN']);
+  if (auth instanceof Response) return auth;
+  const parsed = z
+    .object({
+      exportPin: z
+        .string()
+        .trim()
+        .regex(/^[A-Za-z0-9_-]{4,24}$/, 'PIN harus 4-24 karakter huruf, angka, garis bawah, atau tanda hubung.'),
+    })
+    .safeParse(await c.req.json().catch(() => ({})));
+  if (!parsed.success) {
+    return c.json({ success: false, error: parsed.error.issues[0]?.message || 'Format PIN tidak valid.' }, 400);
+  }
+  await pool.query(
+    `INSERT INTO site_settings (key, value_json, updated_at)
+     VALUES ('natamata_config', $1::jsonb, NOW())
+     ON CONFLICT (key) DO UPDATE SET value_json = EXCLUDED.value_json, updated_at = NOW()`,
+    [JSON.stringify({ exportPin: parsed.data.exportPin })]
+  );
+  return c.json({ success: true, exportPin: parsed.data.exportPin });
+});
+
+app.delete('/api/admin/eye-checks/:id', async (c) => {
+  const auth = requireRoles(c, ['ADMIN']);
+  if (auth instanceof Response) return auth;
+  const id = Number(c.req.param('id'));
+  if (!Number.isInteger(id) || id <= 0) return c.json({ success: false, error: 'ID tidak valid.' }, 400);
+  await pool.query('DELETE FROM eye_check_registrations WHERE id = $1', [id]);
+  return c.json({ success: true, deleted: true });
+});
+
+app.get('/api/admin/eye-checks/export', async (c) => {
+  const auth = requireRoles(c, ['ADMIN']);
+  if (auth instanceof Response) return auth;
+  const regRes = await pool.query('SELECT * FROM eye_check_registrations ORDER BY created_at DESC, id DESC');
+  const xlsxBuf = await buildEyeCheckWorkbookBuffer(regRes.rows);
+  const filename = `Laporan-Periksa-Mata-Natamata-${new Date().toISOString().slice(0, 10)}.xlsx`;
+  return new Response(new Uint8Array(xlsxBuf), {
+    status: 200,
+    headers: {
+      'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'Content-Disposition': `attachment; filename="${filename}"`,
+      'Cache-Control': 'no-store',
+    },
+  });
 });
 
 // --- TICKET TIERS CRUD ---
@@ -2908,6 +3129,7 @@ app.get('/sitemap.xml', (c) => {
   <url><loc>${PUBLIC_SITE_URL}/#merch</loc><lastmod>${today}</lastmod><changefreq>daily</changefreq><priority>0.9</priority></url>
   <url><loc>${PUBLIC_SITE_URL}/#rangkaian</loc><lastmod>${today}</lastmod><changefreq>weekly</changefreq><priority>0.8</priority></url>
   <url><loc>${PUBLIC_SITE_URL}/#sponsorship</loc><lastmod>${today}</lastmod><changefreq>weekly</changefreq><priority>0.7</priority></url>
+  <url><loc>${PUBLIC_SITE_URL}/periksa-mata</loc><lastmod>${today}</lastmod><changefreq>weekly</changefreq><priority>0.8</priority></url>
 </urlset>`);
 });
 
@@ -2933,7 +3155,7 @@ app.onError((err, c) => {
   return c.html(renderBrandedErrorHtml(500), 500);
 });
 
-const SPA_ROUTES = new Set(['/', '/tiket', '/tickets', '/merch', '/dompet-tiket', '/wallet', '/obs', '/office']);
+const SPA_ROUTES = new Set(['/', '/tiket', '/tickets', '/merch', '/dompet-tiket', '/wallet', '/periksa-mata', '/obs', '/office']);
 const isKnownSpaPath = (pathname: string): boolean => {
   const clean = pathname.replace(/\/+$/, '') || '/';
   return SPA_ROUTES.has(clean) || clean.startsWith('/office/');

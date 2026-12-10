@@ -1,4 +1,4 @@
-export type ActiveTab = 'stage' | 'tickets' | 'merch' | 'wallet';
+export type ActiveTab = 'stage' | 'tickets' | 'merch' | 'wallet' | 'eyeCheck';
 
 export interface TimelineEvent {
   id: number;

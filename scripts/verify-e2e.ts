@@ -666,6 +666,66 @@ async function run() {
   });
   assert(delCouponRes.status === 200, 'Admin deletes test coupon');
 
+  // 11. Periksa Mata Gratis (Natamata Optic) Registration, Duplicate Phone Block & Excel Export
+  const eyePageRes = await fetch(`${BASE}/periksa-mata`);
+  assert(eyePageRes.status === 200, 'Refreshable slug route /periksa-mata serves SPA HTML (HTTP 200)');
+
+  const eyePhone = `0856${Date.now().toString().slice(-8)}`;
+  const eyeCreateRes = await fetch(`${BASE}/api/eye-checks`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      fullName: 'Nadia Uji Mata E2E',
+      phone: eyePhone,
+      age: 17,
+      address: 'Jl. Raya Pendidikan No. 55, Gedeg',
+      occupationStatus: 'PELAJAR_SMANSAGE',
+      usesGlasses: false,
+      everChecked: false,
+      eyeComplaints: ['Buram jarak jauh'],
+    }),
+  });
+  const eyeCreateJson = await eyeCreateRes.json();
+  assert(eyeCreateRes.status === 201 && eyeCreateJson.registration?.id > 0, 'Public /api/eye-checks registers participant');
+
+  const eyeDupRes = await fetch(`${BASE}/api/eye-checks`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      fullName: 'Nadia Duplikat E2E',
+      phone: eyePhone,
+      age: 17,
+      address: 'Jl. Raya Pendidikan No. 55, Gedeg',
+      occupationStatus: 'PELAJAR_SMANSAGE',
+      usesGlasses: true,
+      everChecked: true,
+      eyeComplaints: [],
+    }),
+  });
+  assert(eyeDupRes.status === 409, 'Duplicate phone number rejected with HTTP 409 on /api/eye-checks');
+
+  const eyePinRes = await fetch(`${BASE}/api/admin/eye-checks/pin`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+    body: JSON.stringify({ exportPin: 'NMT44E2E' }),
+  });
+  assert(eyePinRes.status === 200, 'Admin configures Natamata WhatsApp export PIN');
+
+  const eyeExportRes = await fetch(`${BASE}/api/admin/eye-checks/export`, {
+    headers: { Cookie: adminCookie },
+  });
+  const eyeExportBuf = Buffer.from(await eyeExportRes.arrayBuffer());
+  assert(
+    eyeExportRes.status === 200 && eyeExportBuf.slice(0, 2).toString('utf8') === 'PK',
+    'Admin Excel export returns valid .xlsx archive'
+  );
+
+  const eyeDelRes = await fetch(`${BASE}/api/admin/eye-checks/${eyeCreateJson.registration.id}`, {
+    method: 'DELETE',
+    headers: { Cookie: adminCookie },
+  });
+  assert(eyeDelRes.status === 200, 'Admin cleans up test eye-check registration');
+
   console.log('--- ALL E2E TESTS PASSED ---');
 }
 

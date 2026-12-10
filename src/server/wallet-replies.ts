@@ -88,6 +88,43 @@ export async function sendWhatsappMedia(phone: string, imageUrl: string, caption
   await sendWhatsappText(phone, `${caption}\n\nBukti Transfer: ${imageUrl}`);
 }
 
+export async function sendWhatsappDocument(
+  phone: string,
+  fileBuffer: Buffer,
+  filename: string,
+  caption: string,
+  fallbackDownloadUrl?: string
+): Promise<void> {
+  const { base, sessionId, authHeader } = getGowaConfig();
+  try {
+    const form = new FormData();
+    form.append('phone', phone + '@s.whatsapp.net');
+    form.append('caption', caption);
+    form.append(
+      'file',
+      new Blob([new Uint8Array(fileBuffer)], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      }),
+      filename
+    );
+    const response = await fetch(base + '/send/file', {
+      method: 'POST',
+      redirect: 'error',
+      signal: AbortSignal.timeout(15000),
+      headers: {
+        Authorization: authHeader,
+        'X-Device-Id': sessionId,
+      },
+      body: form,
+    });
+    if (response.ok) return;
+  } catch {
+    // Fall back to signed download URL text message if GoWA rejects attachment
+  }
+  const suffix = fallbackDownloadUrl ? `\n\nUnduh laporan Excel di: ${fallbackDownloadUrl}` : '';
+  await sendWhatsappText(phone, `${caption}${suffix}`);
+}
+
 export async function sendWalletReply(phone: string, verified: boolean): Promise<void> {
   await sendWhatsappText(phone, walletReply(verified));
 }

@@ -6,6 +6,7 @@ import { TicketingSection } from './components/TicketingSection.tsx';
 import { MerchStoreSection } from './components/MerchStoreSection.tsx';
 import { CheckoutModal } from './components/CheckoutModal.tsx';
 import { TicketWalletSection } from './components/TicketWalletSection.tsx';
+import { EyeCheckSection } from './components/EyeCheckSection.tsx';
 const OfficePortal = lazy(() => import('./components/OfficePortal.tsx').then(m => ({ default: m.OfficePortal })));
 const ObsOverlayDisplay = lazy(() => import('./pages/ObsOverlayDisplay.tsx').then(m => ({ default: m.ObsOverlayDisplay })));
 import type {
@@ -24,6 +25,7 @@ const TAB_TO_PATH: Record<ActiveTab, string> = {
   tickets: '/tiket',
   merch: '/merch',
   wallet: '/dompet-tiket',
+  eyeCheck: '/periksa-mata',
 };
 
 function resolveTabFromPath(path: string): ActiveTab {
@@ -31,6 +33,7 @@ function resolveTabFromPath(path: string): ActiveTab {
   if (clean === '/tiket' || clean === '/tickets') return 'tickets';
   if (clean === '/merch') return 'merch';
   if (clean === '/dompet-tiket' || clean === '/wallet') return 'wallet';
+  if (clean === '/periksa-mata') return 'eyeCheck';
   return 'stage';
 }
 
@@ -219,6 +222,7 @@ export function App() {
     ...(catalog && !hasActiveTickets ? [] : [{ id: 'tickets' as const, label: 'E-Ticket', shortLabel: 'Tiket', slug: '/tiket' }]),
     ...(catalog && !hasActiveMerch ? [] : [{ id: 'merch' as const, label: 'Official Merch', shortLabel: 'Merch', slug: '/merch' }]),
     { id: 'wallet', label: 'Dompet Tiketku', shortLabel: 'Tiketku', slug: '/dompet-tiket' },
+    { id: 'eyeCheck', label: 'Periksa Mata', shortLabel: 'Mata', slug: '/periksa-mata' },
   ];
 
   const switchTab = (tab: ActiveTab) => {
@@ -405,6 +409,12 @@ export function App() {
                   initialOrderCode={walletOrderTarget}
                   pausedMotion={pausedMotion || parallax.reducedMotion}
                 />
+              </SceneMotion>
+            )}
+
+            {activeTab === 'eyeCheck' && (
+              <SceneMotion key="eyeCheck" disabled={pausedMotion || parallax.reducedMotion}>
+                <EyeCheckSection />
               </SceneMotion>
             )}
           </>
@@ -626,7 +636,9 @@ export function App() {
               ? 'grid-cols-2'
               : navItems.length === 3
               ? 'grid-cols-3'
-              : 'grid-cols-4'
+              : navItems.length === 4
+              ? 'grid-cols-4'
+              : 'grid-cols-5'
           }`}
         >
           {navItems.map((item) => {

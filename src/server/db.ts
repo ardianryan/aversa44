@@ -278,6 +278,19 @@ export async function initDatabase() {
       created_at TIMESTAMPTZ DEFAULT NOW()
     );
 
+    CREATE TABLE IF NOT EXISTS eye_check_registrations (
+      id SERIAL PRIMARY KEY,
+      full_name VARCHAR(150) NOT NULL,
+      phone VARCHAR(32) UNIQUE NOT NULL,
+      age INTEGER NOT NULL CHECK (age >= 5 AND age <= 120),
+      address TEXT NOT NULL,
+      occupation_status VARCHAR(48) NOT NULL CHECK (occupation_status IN ('PELAJAR_SMANSAGE', 'GURU', 'TENAGA_KEPENDIDIKAN', 'WARGA_SEKITAR', 'LAINNYA')),
+      uses_glasses BOOLEAN NOT NULL DEFAULT FALSE,
+      ever_checked BOOLEAN NOT NULL DEFAULT FALSE,
+      eye_complaints_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+      created_at TIMESTAMPTZ DEFAULT NOW()
+    );
+
     ALTER TABLE event_timeline ADD COLUMN IF NOT EXISTS is_active BOOLEAN DEFAULT TRUE;
     ALTER TABLE orders ADD COLUMN IF NOT EXISTS coupon_code VARCHAR(40);
     ALTER TABLE orders ADD COLUMN IF NOT EXISTS discount_amount INTEGER NOT NULL DEFAULT 0;
