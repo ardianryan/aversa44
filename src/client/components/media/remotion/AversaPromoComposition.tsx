@@ -15,6 +15,7 @@ export interface AversaPromoProps {
   includeSponsors: boolean;
   sponsors: MediaSponsor[];
   officialMediaLogoUrl?: string;
+  assetBaseUrl?: string;
 }
 
 export const AversaPromoComposition: React.FC<AversaPromoProps> = ({
@@ -30,7 +31,13 @@ export const AversaPromoComposition: React.FC<AversaPromoProps> = ({
   includeSponsors,
   sponsors,
   officialMediaLogoUrl,
+  assetBaseUrl = '',
 }) => {
+  const resolveAsset = (url?: string) => {
+    if (!url) return '';
+    if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('data:')) return url;
+    return `${assetBaseUrl}${url}`;
+  };
   const frame = useCurrentFrame();
   const { fps, width, height } = useVideoConfig();
   const isPortrait = height > width;
@@ -55,7 +62,7 @@ export const AversaPromoComposition: React.FC<AversaPromoProps> = ({
     >
       {/* Backdrop Image */}
       <img
-        src={photoDataUrl || backdropSrc}
+        src={photoDataUrl || resolveAsset(backdropSrc)}
         alt=""
         style={{
           position: 'absolute',
@@ -120,12 +127,12 @@ export const AversaPromoComposition: React.FC<AversaPromoProps> = ({
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: Math.round(logoSize * 0.32) }}>
             <img
-              src="/assets/extracted/logo-sman1gedeg.png"
+              src={resolveAsset('/assets/extracted/logo-sman1gedeg.png')}
               alt="SMAN 1 Gedeg"
               style={{ height: logoSize, width: 'auto', objectFit: 'contain' }}
             />
             <img
-              src="/assets/png/aversa-logotype-horizontal.png"
+              src={resolveAsset('/assets/png/aversa-logotype-horizontal.png')}
               alt="AVERSA 44"
               style={{ height: Math.round(logoSize * 0.82), width: 'auto', objectFit: 'contain' }}
             />
@@ -186,7 +193,7 @@ export const AversaPromoComposition: React.FC<AversaPromoProps> = ({
             >
               {spotlightLogoUrl && (
                 <img
-                  src={spotlightLogoUrl}
+                  src={resolveAsset(spotlightLogoUrl)}
                   alt={spotlightName || 'Partner'}
                   style={{
                     height: Math.round(Math.min(width, height) * (isPortrait ? 0.11 : 0.12)),
@@ -333,7 +340,7 @@ export const AversaPromoComposition: React.FC<AversaPromoProps> = ({
                     }}
                   >
                     <img
-                      src={sp.dark_logo_url || sp.logo_url}
+                      src={resolveAsset(sp.dark_logo_url || sp.logo_url)}
                       alt={sp.name}
                       style={{
                         height: Math.round(Math.min(width, height) * 0.042),
@@ -346,7 +353,7 @@ export const AversaPromoComposition: React.FC<AversaPromoProps> = ({
               </div>
               {officialMediaLogoUrl && (
                 <img
-                  src={officialMediaLogoUrl}
+                  src={resolveAsset(officialMediaLogoUrl)}
                   alt="Official Media Partner"
                   style={{
                     height: Math.round(Math.min(width, height) * 0.045),
