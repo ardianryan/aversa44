@@ -261,6 +261,12 @@ export const MediaStudioView: React.FC<MediaStudioViewProps> = ({ mediaData, onN
   const [spotlightLogoUrl, setSpotlightLogoUrl] = useState('');
   const [spotlightBoxed, setSpotlightBoxed] = useState(true);
   const [selectedSpotlightId, setSelectedSpotlightId] = useState<number>(mediaData.mediaSponsors[0]?.id || 0);
+  const [countdownText, setCountdownText] = useState(() => {
+    const targetMs = meta.eventDate ? new Date(meta.eventDate).getTime() : new Date('2026-12-17').getTime();
+    const days = Math.max(0, Math.ceil((targetMs - Date.now()) / 86400000));
+    return days === 0 ? 'HARI H' : `H-${days}`;
+  });
+  const [activeZeroPreset, setActiveZeroPreset] = useState<'none' | 'natamata' | 'sponsor' | 'countdown_auto' | 'merch_promo'>('none');
   const [previewMode, setPreviewMode] = useState<'canvas' | 'remotion'>('canvas');
   const [cameraStyle, setCameraStyle] = useState<RemotionCameraStyle>('royal_orbit');
   const [savingCloud, setSavingCloud] = useState(false);
@@ -332,8 +338,12 @@ export const MediaStudioView: React.FC<MediaStudioViewProps> = ({ mediaData, onN
   // Sync template defaults when switching preset
   const applyTemplateDefaults = (tpl: AversaTemplate) => {
     setTemplate(tpl);
+    setActiveZeroPreset('none');
     if (tpl === 'countdown') {
-      setCustomBadge('HITUNG MUNDUR • 1982 - 2026');
+      const targetMs = meta.eventDate ? new Date(meta.eventDate).getTime() : new Date('2026-12-17').getTime();
+      const days = Math.max(0, Math.ceil((targetMs - Date.now()) / 86400000));
+      setCountdownText(days === 0 ? 'HARI H' : `H-${days}`);
+      setCustomBadge(days === 0 ? 'HARI INI • PUNCAK AVERSA 44' : `H-${days} MENUJU PUNCAK AVERSA 44`);
       setCustomTitle(meta.heroTitleHighlight || 'Action, Compassion, Celebration');
       setCustomSubtitle(`${meta.peakDateLabel || '17 Desember 2026'} • ${meta.guestStarVenue || 'SMAN 1 Gedeg'}`);
     } else if (tpl === 'guest_star') {
@@ -370,6 +380,7 @@ export const MediaStudioView: React.FC<MediaStudioViewProps> = ({ mediaData, onN
   const applyZeroEditPreset = (preset: 'natamata' | 'sponsor' | 'countdown_auto' | 'merch_promo', sponsorIdOverride?: number) => {
     setIncludeSponsors(true);
     setSavedCloudUrl('');
+    setActiveZeroPreset(preset);
     if (preset === 'natamata') {
       setTemplate('guest_star');
       setSpotlightName('Optik Natamata Eyewear Mojokerto');
@@ -406,8 +417,9 @@ export const MediaStudioView: React.FC<MediaStudioViewProps> = ({ mediaData, onN
       setSpotlightName('');
       setSpotlightLogoUrl('');
       setTemplate('countdown');
-      const targetMs = meta.eventDate ? new Date(meta.eventDate).getTime() : Date.now() + 7 * 86400000;
+      const targetMs = meta.eventDate ? new Date(meta.eventDate).getTime() : new Date('2026-12-17').getTime();
       const days = Math.max(0, Math.ceil((targetMs - Date.now()) / 86400000));
+      setCountdownText(days === 0 ? 'HARI H' : `H-${days}`);
       setCustomBadge(days === 0 ? 'HARI INI • PUNCAK AVERSA 44' : `H-${days} MENUJU PUNCAK AVERSA 44`);
       setCustomTitle(meta.heroTitleHighlight || 'Action, Compassion, Celebration');
       setCustomSubtitle(`Mari rayakan Dies Natalis ke-44 SMAN 1 Gedeg (${meta.peakDateLabel || '17 Desember 2026'}).`);
@@ -417,6 +429,7 @@ export const MediaStudioView: React.FC<MediaStudioViewProps> = ({ mediaData, onN
       setSpotlightName('');
       setSpotlightLogoUrl('');
       applyTemplateDefaults('promo_store');
+      setActiveZeroPreset('merch_promo');
       setCustomFooterNote('Dapatkan di aversa.sman1gedeg.sch.id/merch');
       onNotify('Preset Promo Tiket & Merch siap digunakan.');
     }
@@ -945,6 +958,31 @@ export const MediaStudioView: React.FC<MediaStudioViewProps> = ({ mediaData, onN
         ctx.fill();
         ctx.stroke();
         ctx.drawImage(spotlightImg, boxX + boxPadX, boxY + boxPadY, spW, spH);
+        ctx.restore();
+      } else if (template === 'countdown' && countdownText.trim() && !(isLiveOrPhotoCanvas && (photos.length > 0 || mediaMode === 'video'))) {
+        const cdLabel = 'MENUJU PUNCAK ACARA';
+        const cdMain = countdownText.trim().toUpperCase();
+        ctx.save();
+        ctx.font = `900 ${Math.round(u * 0.095)}px "Cinzel", Georgia, serif`;
+        const mainW = ctx.measureText(cdMain).width;
+        const boxW = Math.max(Math.round(u * 0.34), Math.min(w * 0.68, mainW + Math.round(u * 0.12)));
+        const boxH = Math.round(u * 0.16);
+        const boxX = isLandscape ? safePad : (w - boxW) / 2;
+        const boxY = Math.max(safePad + Math.round(u * 0.13), textTopStart - boxH - Math.round(u * 0.03));
+        ctx.fillStyle = 'rgba(49, 6, 3, 0.94)';
+        ctx.strokeStyle = '#F5C538';
+        ctx.lineWidth = Math.max(2.5, u * 0.003);
+        drawRoundRectPath(ctx, boxX, boxY, boxW, boxH, Math.round(u * 0.022));
+        ctx.fill();
+        ctx.stroke();
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.font = `800 ${Math.round(u * 0.018)}px "Plus Jakarta Sans", sans-serif`;
+        ctx.fillStyle = '#FDF39D';
+        ctx.fillText(cdLabel, boxX + boxW / 2, boxY + boxH * 0.25, boxW - Math.round(u * 0.04));
+        ctx.font = `900 ${Math.round(u * 0.095)}px "Cinzel", Georgia, serif`;
+        ctx.fillStyle = '#F7D160';
+        ctx.fillText(cdMain, boxX + boxW / 2, boxY + boxH * 0.64, boxW - Math.round(u * 0.06));
         ctx.restore();
       }
 
@@ -1544,8 +1582,8 @@ export const MediaStudioView: React.FC<MediaStudioViewProps> = ({ mediaData, onN
           <div role="tablist" aria-label="Langkah Editor Media Studio" className="grid grid-cols-3 gap-2 rounded-2xl border border-[#F5C538]/30 bg-[#18021B] p-1.5">
             {[
               { step: 1 as const, label: '1. Media', sub: mediaMode === 'video' && videoClip ? 'Video' : photos.length ? `${photos.length} Foto` : 'Opsional' },
-              { step: 2 as const, label: '2. Desain', sub: `${aspectRatio} · Bingkai` },
-              { step: 3 as const, label: '3. Teks & Opsi', sub: 'Judul & Sponsor' },
+              { step: 2 as const, label: '2. Desain & Mode', sub: `${aspectRatio} · ${previewMode === 'remotion' ? 'Motion 3D' : 'Kanvas'}` },
+              { step: 3 as const, label: '3. Teks & Sponsor', sub: 'Judul & Sponsor' },
             ].map((item) => {
               const active = studioStep === item.step;
               return (
@@ -1566,75 +1604,6 @@ export const MediaStudioView: React.FC<MediaStudioViewProps> = ({ mediaData, onN
                 </button>
               );
             })}
-          </div>
-
-          {/* ZERO-EDIT HARIAN & PROMOSI SPONSOR */}
-          <div className="rounded-2xl border border-[#F5C538]/40 bg-gradient-to-br from-[#250428] to-[#18021B] p-4 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 className="text-sm font-extrabold text-[#F7D160]">Zero-Edit Harian &amp; Promosi Sponsor</h3>
-                <p className="text-[11px] text-[#FFF5D6]/80">
-                  1-klik isi otomatis ajakan AVERSA 44 + ribbon semua sponsor (tetap bisa disunting di Langkah 3).
-                </p>
-              </div>
-              {spotlightName && (
-                <button
-                  type="button"
-                  onClick={() => { setSpotlightName(''); setSpotlightLogoUrl(''); }}
-                  className="text-[11px] font-bold text-[#F5B8CB] hover:underline"
-                >
-                  Hapus Spotlight ({spotlightName})
-                </button>
-              )}
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => applyZeroEditPreset('natamata')}
-                className="min-h-[40px] px-3.5 rounded-xl bg-[#0D9488]/25 border border-[#A0D9CA]/60 text-xs font-extrabold text-[#A0D9CA] hover:bg-[#0D9488]/35"
-              >
-                Promosi Natamata (/periksa-mata)
-              </button>
-              <button
-                type="button"
-                onClick={() => applyZeroEditPreset('countdown_auto')}
-                className="min-h-[40px] px-3.5 rounded-xl bg-[#310603] border border-[#F5C538]/50 text-xs font-extrabold text-[#FDF39D]"
-              >
-                Countdown H-X Otomatis
-              </button>
-              <button
-                type="button"
-                onClick={() => applyZeroEditPreset('merch_promo')}
-                className="min-h-[40px] px-3.5 rounded-xl bg-[#1A021D] border border-[#F5C538]/40 text-xs font-extrabold text-[#F5C538]"
-              >
-                Promo Merch &amp; Tiket
-              </button>
-            </div>
-            {mediaData.mediaSponsors.some((s) => s.is_active) && (
-              <div className="flex flex-col sm:flex-row gap-2 pt-1">
-                <select
-                  aria-label="Pilih Sponsor Spotlight"
-                  value={selectedSpotlightId}
-                  onChange={(e) => setSelectedSpotlightId(Number(e.target.value))}
-                  className="flex-1 min-h-[40px] px-3 rounded-xl bg-[#1A021D] border border-[#F5C538]/35 text-xs text-[#FFF5D6]"
-                >
-                  {mediaData.mediaSponsors
-                    .filter((s) => s.is_active)
-                    .map((s) => (
-                      <option key={s.id} value={s.id}>
-                        Sponsor Spotlight: {s.name} ({s.tier})
-                      </option>
-                    ))}
-                </select>
-                <button
-                  type="button"
-                  onClick={() => applyZeroEditPreset('sponsor')}
-                  className="min-h-[40px] px-4 rounded-xl bg-[#F5C538] text-[#310603] text-xs font-extrabold shrink-0"
-                >
-                  Terapkan Spotlight Sponsor
-                </button>
-              </div>
-            )}
           </div>
 
           {/* STEP 1: MEDIA */}
@@ -1794,10 +1763,66 @@ export const MediaStudioView: React.FC<MediaStudioViewProps> = ({ mediaData, onN
             </div>
           )}
 
-          {/* STEP 2: DESAIN & RASIO */}
+          {/* STEP 2: DESAIN & MODE */}
           {studioStep === 2 && (
-            <div className="rounded-2xl border border-[#F5C538]/30 bg-[#26042A] p-4 sm:p-5 space-y-4">
-              <h3 className="text-base font-extrabold text-[#FDF39D]">2. Rasio Konten, Bingkai &amp; Nuansa Warna</h3>
+            <div className="rounded-2xl border border-[#F5C538]/30 bg-[#26042A] p-4 sm:p-5 space-y-5">
+              <h3 className="text-base font-extrabold text-[#FDF39D]">2. Pilih Mode Studio, Rasio &amp; Template Bingkai</h3>
+
+              {/* A. Mode Output: Poster/Kanvas vs Remotion 3D */}
+              <div className="space-y-2">
+                <div className="text-xs font-bold text-[#A0D9CA]">Mode Output &amp; Mesin Desain</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setPreviewMode('canvas')}
+                    className={`min-h-[60px] px-3.5 py-2.5 rounded-xl border text-left transition-colors ${
+                      previewMode === 'canvas'
+                        ? 'bg-[#310603] border-[#F5C538] text-[#FDF39D] shadow-md'
+                        : 'bg-[#1A021D] border-[#F5C538]/25 text-[#FFF5D6]/85'
+                    }`}
+                  >
+                    <div className="text-sm font-extrabold">Poster &amp; Bingkai Kanvas</div>
+                    <div className="text-[11px] opacity-80 mt-0.5">Ekspor PNG/MP4 dengan bingkai foto, video klip &amp; teks resmi.</div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewMode('remotion')}
+                    className={`min-h-[60px] px-3.5 py-2.5 rounded-xl border text-left transition-colors ${
+                      previewMode === 'remotion'
+                        ? 'bg-[#0D9488]/25 border-[#A0D9CA] text-[#A0D9CA] shadow-md'
+                        : 'bg-[#1A021D] border-[#F5C538]/25 text-[#FFF5D6]/85'
+                    }`}
+                  >
+                    <div className="text-sm font-extrabold">Video Motion 3D (Remotion)</div>
+                    <div className="text-[11px] opacity-80 mt-0.5">Pratinjau gerak 3D parallax latar &amp; sparkles 60fps untuk promo harian.</div>
+                  </button>
+                </div>
+
+                {previewMode === 'remotion' && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#A0D9CA]/35 bg-[#18021B] px-3 py-2">
+                    <span className="text-xs font-bold text-[#A0D9CA]">Gaya Kamera 3D Background:</span>
+                    <div className="flex items-center gap-1.5">
+                      {[
+                        { id: 'royal_orbit' as const, label: 'Royal Orbit' },
+                        { id: 'dynamic_punch' as const, label: 'Dynamic Beat-Punch' },
+                      ].map((cam) => (
+                        <button
+                          key={cam.id}
+                          type="button"
+                          onClick={() => setCameraStyle(cam.id)}
+                          className={`min-h-[34px] px-3 rounded-lg text-xs font-bold border ${
+                            cameraStyle === cam.id
+                              ? 'bg-[#F5C538] border-[#F5C538] text-[#310603]'
+                              : 'bg-[#1A021D] border-[#F5C538]/30 text-[#FFF5D6]'
+                          }`}
+                        >
+                          {cam.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
 
               <div>
                 <div className="text-xs font-bold text-[#A0D9CA] mb-2">Rasio Output</div>
@@ -1826,6 +1851,89 @@ export const MediaStudioView: React.FC<MediaStudioViewProps> = ({ mediaData, onN
                     </button>
                   ))}
                 </div>
+              </div>
+
+              {/* C. Preset Cepat Zero-Edit Harian (Terintegrasi di Langkah 2) */}
+              <div className="rounded-xl border border-[#F5C538]/35 bg-[#18021B] p-3.5 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-extrabold text-[#F7D160]">Preset Cepat Zero-Edit (1-Klik Siap Posting)</div>
+                    <p className="text-[11px] text-[#FFF5D6]/75">Isi otomatis judul, ajakan, countdown H-X &amp; seluruh sponsor.</p>
+                  </div>
+                  {spotlightName && (
+                    <button
+                      type="button"
+                      onClick={() => { setSpotlightName(''); setSpotlightLogoUrl(''); setActiveZeroPreset('none'); }}
+                      className="text-[11px] font-bold text-[#F5B8CB] hover:underline"
+                    >
+                      Hapus Spotlight ({spotlightName})
+                    </button>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => applyZeroEditPreset('natamata')}
+                    className={`min-h-[40px] px-3 rounded-xl border text-xs font-extrabold ${
+                      activeZeroPreset === 'natamata'
+                        ? 'bg-[#0D9488] border-[#A0D9CA] text-[#FFF5D6]'
+                        : 'bg-[#0D9488]/20 border-[#A0D9CA]/50 text-[#A0D9CA]'
+                    }`}
+                  >
+                    Promosi Natamata (/periksa-mata)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => applyZeroEditPreset('countdown_auto')}
+                    className={`min-h-[40px] px-3 rounded-xl border text-xs font-extrabold ${
+                      activeZeroPreset === 'countdown_auto'
+                        ? 'bg-[#F5C538] border-[#F5C538] text-[#310603]'
+                        : 'bg-[#310603] border-[#F5C538]/50 text-[#FDF39D]'
+                    }`}
+                  >
+                    Countdown H-X Otomatis
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => applyZeroEditPreset('merch_promo')}
+                    className={`min-h-[40px] px-3 rounded-xl border text-xs font-extrabold ${
+                      activeZeroPreset === 'merch_promo'
+                        ? 'bg-[#F5C538] border-[#F5C538] text-[#310603]'
+                        : 'bg-[#1A021D] border-[#F5C538]/40 text-[#F5C538]'
+                    }`}
+                  >
+                    Promo Merch &amp; Tiket
+                  </button>
+                </div>
+                {mediaData.mediaSponsors.some((s) => s.is_active) && (
+                  <div className="flex flex-col sm:flex-row gap-2 pt-1">
+                    <select
+                      aria-label="Pilih Sponsor Spotlight"
+                      value={selectedSpotlightId}
+                      onChange={(e) => setSelectedSpotlightId(Number(e.target.value))}
+                      className="flex-1 min-h-[40px] px-3 rounded-xl bg-[#1A021D] border border-[#F5C538]/35 text-xs text-[#FFF5D6]"
+                    >
+                      {mediaData.mediaSponsors
+                        .filter((s) => s.is_active)
+                        .map((s) => (
+                          <option key={s.id} value={s.id}>
+                            Sponsor Spotlight: {s.name} ({s.tier})
+                          </option>
+                        ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => applyZeroEditPreset('sponsor')}
+                      className={`min-h-[40px] px-4 rounded-xl text-xs font-extrabold shrink-0 ${
+                        activeZeroPreset === 'sponsor'
+                          ? 'bg-[#A0D9CA] text-[#1A021D]'
+                          : 'bg-[#F5C538] text-[#310603]'
+                      }`}
+                    >
+                      Terapkan Spotlight
+                    </button>
+                  </div>
+                )}
               </div>
 
               <div>
@@ -2045,6 +2153,22 @@ export const MediaStudioView: React.FC<MediaStudioViewProps> = ({ mediaData, onN
                     className="w-full min-h-[44px] px-3 rounded-lg bg-[#1A021D] border border-[#F5C538]/35 text-sm text-[#FFF5D6]"
                   />
                 </div>
+
+                {template === 'countdown' && (
+                  <div className="sm:col-span-2">
+                    <label htmlFor="ms-countdown" className="block text-sm font-bold text-[#A0D9CA] mb-1">
+                      Teks Plakat Countdown (Misal: H-7, H-1, atau HARI H)
+                    </label>
+                    <input
+                      id="ms-countdown"
+                      type="text"
+                      value={countdownText}
+                      onChange={(e) => setCountdownText(e.target.value)}
+                      placeholder="Contoh: H-7"
+                      className="w-full min-h-[44px] px-3 rounded-lg bg-[#1A021D] border border-[#A0D9CA]/45 text-sm font-bold text-[#FDF39D]"
+                    />
+                  </div>
+                )}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
@@ -2112,58 +2236,14 @@ export const MediaStudioView: React.FC<MediaStudioViewProps> = ({ mediaData, onN
             <div className="rounded-2xl border border-[#F5C538]/40 bg-[#140117] p-3 sm:p-4 shadow-2xl space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-[#F7D160]">
                 <ShinyText text={`Pratinjau ${aspectRatio}`} disabled={previewPlaying || exportingVideo || window.matchMedia("(prefers-reduced-motion: reduce)").matches} className="font-bold" />
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setPreviewMode('canvas')}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border ${
-                      previewMode === 'canvas'
-                        ? 'bg-[#F5C538] border-[#F5C538] text-[#310603]'
-                        : 'bg-[#1A021D] border-[#F5C538]/30 text-[#FFF5D6]'
-                    }`}
-                  >
-                    Kanvas Ekspor
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPreviewMode('remotion')}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border ${
-                      previewMode === 'remotion'
-                        ? 'bg-[#A0D9CA] border-[#A0D9CA] text-[#1A021D]'
-                        : 'bg-[#1A021D] border-[#F5C538]/30 text-[#FFF5D6]'
-                    }`}
-                  >
-                    Remotion Player
-                  </button>
-                </div>
+                <span className="px-2.5 py-1 rounded-lg text-[11px] font-bold border border-[#F5C538]/35 bg-[#1A021D] text-[#A0D9CA]">
+                  {previewMode === 'remotion' ? 'Mode: Video Motion 3D (Remotion)' : 'Mode: Poster & Kanvas'}
+                </span>
               </div>
               {mediaStatus && <p role="status" className="text-sm font-bold text-[#FDF39D]">{mediaStatus}</p>}
               <div className="flex justify-center bg-[#0D010F] rounded-xl p-2 border border-[#F5C538]/20">
                 {previewMode === 'remotion' ? (
-                  <div className="w-full space-y-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-                      <span className="text-[11px] font-bold text-[#A0D9CA]">Gaya Kamera 3D (10s @ 60fps):</span>
-                      <div className="flex items-center gap-1.5">
-                        {[
-                          { id: 'royal_orbit' as const, label: 'Royal Orbit' },
-                          { id: 'dynamic_punch' as const, label: 'Dynamic Beat-Punch' },
-                        ].map((cam) => (
-                          <button
-                            key={cam.id}
-                            type="button"
-                            onClick={() => setCameraStyle(cam.id)}
-                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border ${
-                              cameraStyle === cam.id
-                                ? 'bg-[#F5C538] border-[#F5C538] text-[#310603]'
-                                : 'bg-[#1A021D] border-[#F5C538]/30 text-[#FFF5D6]'
-                            }`}
-                          >
-                            {cam.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                    <div className="w-full flex justify-center">
+                  <div className="w-full flex justify-center">
                       <Player
                         component={AversaPromoComposition}
                         inputProps={{
@@ -2171,6 +2251,7 @@ export const MediaStudioView: React.FC<MediaStudioViewProps> = ({ mediaData, onN
                           subheadline: customSubtitle,
                           badgeText: customBadge,
                           ctaText: customFooterNote,
+                          countdownText: template === 'countdown' ? countdownText : '',
                           backdropSrc: BACKDROP_PATHS[backdrop].src,
                           photoDataUrl: photos[0]?.dataUrl,
                           spotlightName,
@@ -2194,7 +2275,6 @@ export const MediaStudioView: React.FC<MediaStudioViewProps> = ({ mediaData, onN
                           borderRadius: '0.5rem',
                         }}
                       />
-                    </div>
                   </div>
                 ) : (
                   <div className="relative inline-block max-w-full leading-[0]">
@@ -2206,10 +2286,12 @@ export const MediaStudioView: React.FC<MediaStudioViewProps> = ({ mediaData, onN
                   </div>
                 )}
               </div>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <button type="button" onClick={() => previewPlaying ? previewStopRef.current?.() : void runAnimation(false)} disabled={exportingVideo || !!mediaStatus} className="min-h-[44px] px-4 rounded-xl border border-[#F5C538]/60 text-sm font-bold text-[#FDF39D] hover:bg-[#310603] disabled:opacity-50">{previewPlaying ? 'Hentikan Pratinjau' : 'Putar Pratinjau'}</button>
-                <label className="flex min-h-[44px] items-center gap-2 text-xs sm:text-sm text-[#FFF5D6]"><input type="checkbox" checked={showSafeArea} onChange={(e) => setShowSafeArea(e.target.checked)} className="h-5 w-5 accent-[#F5C538]" /> Area aman</label>
-              </div>
+              {previewMode === 'canvas' && (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <button type="button" onClick={() => previewPlaying ? previewStopRef.current?.() : void runAnimation(false)} disabled={exportingVideo || !!mediaStatus} className="min-h-[44px] px-4 rounded-xl border border-[#F5C538]/60 text-sm font-bold text-[#FDF39D] hover:bg-[#310603] disabled:opacity-50">{previewPlaying ? 'Hentikan Pratinjau' : 'Putar Pratinjau'}</button>
+                  <label className="flex min-h-[44px] items-center gap-2 text-xs sm:text-sm text-[#FFF5D6]"><input type="checkbox" checked={showSafeArea} onChange={(e) => setShowSafeArea(e.target.checked)} className="h-5 w-5 accent-[#F5C538]" /> Area aman</label>
+                </div>
+              )}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 border-t border-[#F5C538]/20">
                 <button
                   type="button"

@@ -9,6 +9,7 @@ export interface AversaPromoProps {
   subheadline: string;
   badgeText: string;
   ctaText: string;
+  countdownText?: string;
   backdropSrc: string;
   photoDataUrl?: string;
   spotlightName?: string;
@@ -107,6 +108,7 @@ export const AversaPromoComposition: React.FC<AversaPromoProps> = ({
   subheadline,
   badgeText,
   ctaText,
+  countdownText,
   backdropSrc,
   photoDataUrl,
   spotlightName,
@@ -136,8 +138,10 @@ export const AversaPromoComposition: React.FC<AversaPromoProps> = ({
   const logoSize = Math.round(minDim * 0.062);
 
   const activeSponsors = sponsors.filter((s) => s.is_active);
-  const topSponsors = activeSponsors.slice(0, 8);
+  const primarySponsors = activeSponsors.slice(0, 3);
+  const supportingSponsors = activeSponsors.slice(3);
   const hasSpotlight = Boolean(spotlightLogoUrl || spotlightName);
+  const hasCountdown = Boolean(countdownText && countdownText.trim().length > 0 && !hasSpotlight);
 
   // --- Background-Only 3D Camera Parallax (zero foreground wobble, overscanned -20% so no black edges) ---
   const f1 = Math.round(0.25 * durationInFrames);
@@ -575,6 +579,68 @@ export const AversaPromoComposition: React.FC<AversaPromoProps> = ({
               margin: 'auto 0',
             }}
           >
+            {hasCountdown && (
+              <div
+                style={{
+                  position: 'relative',
+                  overflow: 'hidden',
+                  alignSelf: isLandscape ? 'flex-start' : 'center',
+                  borderRadius: Math.round(minDim * 0.026),
+                  backgroundColor: 'rgba(49, 6, 3, 0.94)',
+                  border: '2.5px solid #F5C538',
+                  padding: `${Math.round(minDim * 0.022)}px ${Math.round(minDim * 0.048)}px`,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  gap: 4,
+                  opacity: cardEnter,
+                  translate: `0px ${((1 - cardEnter) * 24).toFixed(1)}px`,
+                  scale: `${(0.92 + cardEnter * 0.08).toFixed(4)}`,
+                  boxShadow: '0 22px 46px rgba(0, 0, 0, 0.55), 0 0 28px rgba(245, 197, 56, 0.22)',
+                }}
+              >
+                <div
+                  aria-hidden="true"
+                  style={{
+                    position: 'absolute',
+                    top: '-25%',
+                    bottom: '-25%',
+                    left: `${(cardSheenPos * 100).toFixed(1)}%`,
+                    width: '30%',
+                    transform: 'skewX(-22deg)',
+                    background:
+                      'linear-gradient(90deg, rgba(255,255,255,0) 0%, rgba(253,243,157,0.22) 50%, rgba(255,255,255,0) 100%)',
+                    pointerEvents: 'none',
+                  }}
+                />
+                <span
+                  style={{
+                    position: 'relative',
+                    fontSize: Math.round(minDim * 0.017),
+                    fontWeight: 800,
+                    letterSpacing: '0.16em',
+                    color: '#FDF39D',
+                    textTransform: 'uppercase',
+                  }}
+                >
+                  Menuju Puncak Acara
+                </span>
+                <span
+                  style={{
+                    position: 'relative',
+                    fontFamily: '"Cinzel", "Playfair Display", Georgia, serif',
+                    fontSize: Math.round(minDim * 0.115),
+                    lineHeight: 1.0,
+                    fontWeight: 900,
+                    color: '#F7D160',
+                    textShadow: '0 8px 24px rgba(0, 0, 0, 0.65)',
+                  }}
+                >
+                  {countdownText}
+                </span>
+              </div>
+            )}
+
             {hasSpotlight && (
               <div
                 style={{
@@ -789,88 +855,173 @@ export const AversaPromoComposition: React.FC<AversaPromoProps> = ({
             </div>
           </div>
 
-          {/* Bottom Persistent All-Sponsors + Official Media Partner Ribbon */}
-          {includeSponsors && (topSponsors.length > 0 || officialMediaLogoUrl) && (
+          {/* Bottom Persistent All-Sponsors + Official Media Partner Ribbon (Aligned with Canvas Tier Hierarchy) */}
+          {includeSponsors && (activeSponsors.length > 0 || officialMediaLogoUrl) && (
             <div
               style={{
-                borderRadius: Math.round(minDim * 0.02),
-                backgroundColor: 'rgba(20, 1, 23, 0.92)',
-                border: `1.5px solid rgba(245, 197, 56, ${(0.36 + finaleGlow * 0.4).toFixed(2)})`,
-                padding: `${Math.round(minDim * 0.016)}px ${Math.round(minDim * 0.024)}px`,
+                borderRadius: Math.round(minDim * 0.018),
+                backgroundColor: 'rgba(26, 2, 29, 0.92)',
+                border: `1.5px solid rgba(245, 197, 56, ${(0.42 + finaleGlow * 0.35).toFixed(2)})`,
+                padding: `${Math.round(minDim * 0.016)}px ${Math.round(minDim * 0.022)}px`,
                 display: 'flex',
-                flexDirection: 'column',
-                gap: Math.round(minDim * 0.01),
+                flexDirection: isLandscape ? 'row' : 'column',
+                alignItems: 'stretch',
+                gap: Math.round(minDim * 0.014),
                 opacity: ribbonOpacity,
                 boxShadow: '0 12px 30px rgba(0,0,0,0.45)',
               }}
             >
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  fontSize: Math.round(minDim * 0.015),
-                  fontWeight: 800,
-                  letterSpacing: '0.12em',
-                  textTransform: 'uppercase',
-                  color: '#F5C538',
-                }}
-              >
-                <span>Didukung Oleh Sponsor &amp; Mitra Resmi</span>
-                {officialMediaLogoUrl && <span style={{ color: '#A0D9CA' }}>Official Media Partner</span>}
-              </div>
-              <div
-                style={{
-                  display: 'flex',
-                  flexWrap: 'wrap',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: Math.round(minDim * 0.016),
-                }}
-              >
+              {activeSponsors.length > 0 && (
                 <div
                   style={{
+                    flex: isLandscape ? '1 1 68%' : 'none',
                     display: 'flex',
-                    flexWrap: 'wrap',
+                    flexDirection: 'column',
                     alignItems: 'center',
-                    gap: Math.round(minDim * 0.016),
+                    gap: Math.round(minDim * 0.01),
                   }}
                 >
-                  {topSponsors.map((sp) => (
+                  <div
+                    style={{
+                      fontSize: Math.round(minDim * 0.016),
+                      fontWeight: 700,
+                      letterSpacing: '0.12em',
+                      textTransform: 'uppercase',
+                      color: '#FDF39D',
+                      textAlign: 'center',
+                    }}
+                  >
+                    Didukung Oleh
+                  </div>
+                  {/* Primary Sponsors Row (Top 3 largest) */}
+                  <div
+                    style={{
+                      width: '100%',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-evenly',
+                      gap: Math.round(minDim * 0.016),
+                    }}
+                  >
+                    {primarySponsors.map((sp) => {
+                      const useBox = Boolean(sp.boxed && !sp.dark_logo_url);
+                      return (
+                        <div
+                          key={sp.id}
+                          style={{
+                            flex: 1,
+                            display: 'flex',
+                            justifyContent: 'center',
+                            alignItems: 'center',
+                          }}
+                        >
+                          <div
+                            style={{
+                              padding: useBox ? `${Math.round(minDim * 0.006)}px ${Math.round(minDim * 0.012)}px` : 0,
+                              borderRadius: Math.round(minDim * 0.01),
+                              backgroundColor: useBox ? '#FFF5D6' : 'transparent',
+                              border: useBox ? '1px solid rgba(245, 197, 56, 0.45)' : 'none',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                            }}
+                          >
+                            <img
+                              src={resolveAsset(sp.dark_logo_url || sp.logo_url)}
+                              alt={sp.name}
+                              style={{
+                                height: Math.round(minDim * 0.048),
+                                maxWidth: Math.round(width * (isLandscape ? 0.16 : 0.23)),
+                                objectFit: 'contain',
+                              }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  {/* Supporting Sponsors Row (Centered smaller items) */}
+                  {supportingSponsors.length > 0 && (
                     <div
-                      key={sp.id}
                       style={{
-                        padding: sp.boxed ? '4px 8px' : '2px 4px',
-                        borderRadius: 8,
-                        backgroundColor: sp.boxed ? '#FFF9EC' : 'transparent',
+                        width: '100%',
                         display: 'flex',
+                        flexWrap: 'wrap',
                         alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: `${Math.round(minDim * 0.01)}px ${Math.round(minDim * 0.018)}px`,
                       }}
                     >
-                      <img
-                        src={resolveAsset(sp.dark_logo_url || sp.logo_url)}
-                        alt={sp.name}
-                        style={{
-                          height: Math.round(minDim * 0.042),
-                          maxWidth: Math.round(width * 0.16),
-                          objectFit: 'contain',
-                        }}
-                      />
+                      {supportingSponsors.map((sp) => {
+                        const useBox = Boolean(sp.boxed && !sp.dark_logo_url);
+                        return (
+                          <div
+                            key={sp.id}
+                            style={{
+                              padding: useBox ? `${Math.round(minDim * 0.005)}px ${Math.round(minDim * 0.01)}px` : 0,
+                              borderRadius: Math.round(minDim * 0.009),
+                              backgroundColor: useBox ? '#FFF5D6' : 'transparent',
+                              border: useBox ? '1px solid rgba(245, 197, 56, 0.4)' : 'none',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                            }}
+                          >
+                            <img
+                              src={resolveAsset(sp.dark_logo_url || sp.logo_url)}
+                              alt={sp.name}
+                              style={{
+                                height: Math.round(minDim * 0.036),
+                                maxWidth: Math.round(width * (isLandscape ? 0.11 : 0.17)),
+                                objectFit: 'contain',
+                              }}
+                            />
+                          </div>
+                        );
+                      })}
                     </div>
-                  ))}
+                  )}
                 </div>
-                {officialMediaLogoUrl && (
+              )}
+
+              {officialMediaLogoUrl && (
+                <div
+                  style={{
+                    flex: isLandscape ? '0 0 30%' : 'none',
+                    borderTop: isLandscape ? 'none' : '1px solid rgba(245, 197, 56, 0.35)',
+                    borderLeft: isLandscape ? '1px solid rgba(245, 197, 56, 0.45)' : 'none',
+                    paddingTop: isLandscape ? 0 : Math.round(minDim * 0.01),
+                    paddingLeft: isLandscape ? Math.round(minDim * 0.016) : 0,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: Math.round(minDim * 0.008),
+                  }}
+                >
+                  <div
+                    style={{
+                      fontSize: Math.round(minDim * 0.015),
+                      fontWeight: 700,
+                      letterSpacing: '0.12em',
+                      textTransform: 'uppercase',
+                      color: '#FDF39D',
+                      textAlign: 'center',
+                    }}
+                  >
+                    Official Media Partner
+                  </div>
                   <img
                     src={resolveAsset(officialMediaLogoUrl)}
                     alt="Official Media Partner"
                     style={{
-                      height: Math.round(minDim * 0.045),
-                      maxWidth: Math.round(width * 0.2),
+                      height: Math.round(minDim * (isLandscape ? 0.054 : 0.042)),
+                      maxWidth: Math.round(width * (isLandscape ? 0.22 : 0.36)),
                       objectFit: 'contain',
                     }}
                   />
-                )}
-              </div>
+                </div>
+              )}
             </div>
           )}
         </div>
