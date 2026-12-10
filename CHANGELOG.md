@@ -4,6 +4,18 @@ Notable changes are recorded here. Version numbers follow Semantic Versioning.
 
 ## Unreleased
 
+## 0.4.0 - 2026-12-10
+
+- Periksa Mata Gratis bersama Natamata Optic (`/periksa-mata`):
+  - Add dedicated `/periksa-mata` registration page featuring dual-brand AVERSA 44 x Natamata Optic header with transparent Natamata Optic logo extracted from the official poster PDF, unique WhatsApp phone enforcement (`HTTP 409` on duplicate), 3-question eye-health survey, and simple thank-you confirmation state.
+  - Add per-route OpenGraph & Twitter meta tags for `/periksa-mata` with a dedicated `1200x630` social share banner (`/og-banner-periksa-mata.png`).
+  - Add `/office/periksa-mata` admin module with registrant statistics, search, delete confirmation, WhatsApp export PIN management (`natamata_config`), formatted 2-sheet `.xlsx` report export (`write-excel-file`), and `EXPORT NATAMATA <PIN>` WhatsApp bot command.
+- Promo Coupons & Checkout UX:
+  - Add `coupons` CRUD (`/office/kupon`), `POST /api/coupons/validate`, atomic coupon discount & usage tracking in `POST /api/orders`, and usage rollback on `DELETE /api/admin/orders/:orderCode`.
+  - Add Step-1 Checkout coupon input, Floating Bottom Cart Pill (`App.tsx`), and `Cache-Control: no-store, no-cache, must-revalidate, max-age=0` on SPA `index.html`.
+- Hybrid QRIS Fallback, S3 Proof Upload & Merch Hygiene:
+  - Support Static-to-Dynamic EMVCo QRIS fallback (`STATIC_DYNAMIC_FALLBACK`) in production even when QBiz gateway is disabled, S3/R2 payment proof upload, WhatsApp Admin payment approval/rejection (`AVERSA YA`/`TOLAK`), SinemaTIK merch branding, and admin order history deletion.
+
 ## 0.3.0 - 2026-11-25
 
 - Security & Network Resilience:
