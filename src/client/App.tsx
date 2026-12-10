@@ -414,7 +414,7 @@ export function App() {
 
             {activeTab === 'eyeCheck' && (
               <SceneMotion key="eyeCheck" disabled={pausedMotion || parallax.reducedMotion}>
-                <EyeCheckSection />
+                <EyeCheckSection onNavigateMerch={() => switchTab('merch')} />
               </SceneMotion>
             )}
           </>

@@ -24,7 +24,11 @@ const COMPLAINT_OPTIONS = [
   'Tidak ada keluhan',
 ];
 
-export const EyeCheckSection: React.FC = () => {
+interface EyeCheckSectionProps {
+  onNavigateMerch?: () => void;
+}
+
+export const EyeCheckSection: React.FC<EyeCheckSectionProps> = ({ onNavigateMerch }) => {
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
   const [age, setAge] = useState('');
@@ -214,6 +218,26 @@ export const EyeCheckSection: React.FC = () => {
           <p className="text-sm sm:text-base text-[#FFF5D6]/90 max-w-xl mx-auto leading-relaxed">
             Data pendaftaran dan keluhan mata Anda telah tercatat untuk layanan Periksa Mata Gratis bersama Natamata Optic. Silakan hadir sesuai jadwal kegiatan AVERSA 44 di SMA Negeri 1 Gedeg.
           </p>
+
+          {onNavigateMerch && (
+            <div className="mt-6 pt-6 border-t border-[#F5C538]/25 max-w-xl mx-auto space-y-3 text-left sm:text-center">
+              <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#F5C538]">
+                Kelengkapan Acara Dies Natalis ke-44
+              </div>
+              <p className="text-xs sm:text-sm text-[#FFF5D6]/85 leading-relaxed">
+                Sambil menunggu jadwal pemeriksaan, Anda dapat melihat koleksi atribut dan cendera mata resmi AVERSA 44 sebagai kenang-kenangan perayaan tahun ini.
+              </p>
+              <div className="pt-1">
+                <button
+                  type="button"
+                  onClick={onNavigateMerch}
+                  className="inline-flex items-center justify-center min-h-[46px] px-6 py-2.5 rounded-xl bg-gradient-to-r from-[#E09D17] via-[#F5C538] to-[#F7D160] text-[#310603] font-extrabold text-xs sm:text-sm shadow-lg shadow-[#F5C538]/20 hover:brightness-105 transition-all"
+                >
+                  Lihat Official Merchandise AVERSA 44 &rarr;
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       ) : quotaStatus?.isFull ? (
         <div
