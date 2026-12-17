@@ -825,9 +825,14 @@ async function run() {
   });
   const galUpJson = await galUpRes.json();
   const uploadedPhotoId = galUpJson.uploaded?.[0]?.id;
+  const hasS3Env = Boolean(process.env.S3_ENDPOINT?.trim() && process.env.S3_BUCKET?.trim());
   assert(
-    galUpRes.status === 201 && Boolean(uploadedPhotoId) && String(galUpJson.uploaded[0].previewUrl || '').includes('X-Amz-Signature='),
-    'Media crew uploads photo to private S3 and receives Presigned GET URL'
+    galUpRes.status === 201 &&
+      Boolean(uploadedPhotoId) &&
+      (hasS3Env
+        ? String(galUpJson.uploaded[0].previewUrl || '').includes('X-Amz-Signature=')
+        : Boolean(galUpJson.uploaded[0].previewUrl)),
+    'Media crew uploads photo to gallery storage and receives preview URL'
   );
 
   const syncRes = await fetch(`${BASE}/api/admin/gallery/sync-s3`, {
@@ -900,7 +905,9 @@ async function run() {
       pubFaceHitJson.matchedCount >= 1 &&
       Array.isArray(pubFaceHitJson.albums) &&
       pubFaceHitJson.albums.length >= 1 &&
-      String(pubFaceHitJson.matches?.[0]?.teaserUrl || '').includes('X-Amz-Signature=') &&
+      (hasS3Env
+        ? String(pubFaceHitJson.matches?.[0]?.teaserUrl || '').includes('X-Amz-Signature=')
+        : Boolean(pubFaceHitJson.matches?.[0]?.teaserUrl)) &&
       !pubFaceHitJson.matches?.[0]?.downloadUrl,
     'Public pre-donation face-search returns matched count & blurred teaser without exposing downloadUrl'
   );
@@ -934,8 +941,12 @@ async function run() {
   const photosListJson = await photosListRes.json();
   assert(
     photosListRes.status === 200 &&
-      photosListJson.photos?.some((p: any) => p.id === uploadedPhotoId && String(p.downloadUrl).includes('X-Amz-Signature=')),
-    'Token-gated /api/gallery/photos returns Presigned S3 URLs'
+      photosListJson.photos?.some(
+        (p: any) =>
+          p.id === uploadedPhotoId &&
+          (hasS3Env ? String(p.downloadUrl).includes('X-Amz-Signature=') : Boolean(p.downloadUrl))
+      ),
+    'Token-gated /api/gallery/photos returns valid download URLs'
   );
 
   const albDelRes = await fetch(`${BASE}/api/admin/gallery/albums/${albJson.album.id}`, {

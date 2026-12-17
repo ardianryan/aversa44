@@ -3580,6 +3580,35 @@ async function matchGalleryFaceDescriptors(queryVec: number[], threshold: number
   };
 }
 
+function resolveGalleryPhotoUrls(s3Key: string, filename: string, expiresInSec = 600) {
+  if (s3Key.startsWith('local:')) {
+    const localUrl = `/uploads/gallery/${encodeURIComponent(path.basename(s3Key.slice(6)))}`;
+    return { previewUrl: localUrl, downloadUrl: localUrl };
+  }
+  if (isS3Configured()) {
+    return {
+      previewUrl: createS3PresignedGetUrl(s3Key, expiresInSec),
+      downloadUrl: createS3PresignedGetUrl(s3Key, expiresInSec, filename),
+    };
+  }
+  return { previewUrl: '', downloadUrl: '' };
+}
+
+async function deleteGalleryStoredObject(s3Key: string) {
+  if (s3Key.startsWith('local:')) {
+    const localPath = path.resolve(process.cwd(), 'public', 'uploads', 'gallery', path.basename(s3Key.slice(6)));
+    if (fs.existsSync(localPath)) {
+      try {
+        fs.unlinkSync(localPath);
+      } catch {}
+    }
+    return;
+  }
+  if (isS3Configured()) {
+    await deleteObjectFromS3(s3Key);
+  }
+}
+
 app.post('/api/gallery/public-face-search', async (c) => {
   const ip = String((c as any).get('clientIp') || 'unknown');
   const now = Date.now();
@@ -3618,7 +3647,7 @@ app.post('/api/gallery/public-face-search', async (c) => {
     albumId: m.albumId,
     albumName: m.albumName,
     similarityPct: m.similarityPct,
-    teaserUrl: isS3Configured() && m.s3Key ? createS3PresignedGetUrl(m.s3Key, 120) : '',
+    teaserUrl: m.s3Key ? resolveGalleryPhotoUrls(m.s3Key, 'teaser.jpg', 120).previewUrl : '',
   }));
 
   return c.json({
@@ -3953,12 +3982,15 @@ app.get('/api/gallery/photos', async (c) => {
     params
   );
 
-  const photos = res.rows.map((p: any) => ({
-    ...p,
-    size_bytes: Number(p.size_bytes || 0),
-    previewUrl: isS3Configured() ? createS3PresignedGetUrl(p.s3_key, 600) : '',
-    downloadUrl: isS3Configured() ? createS3PresignedGetUrl(p.s3_key, 600, p.filename) : '',
-  }));
+  const photos = res.rows.map((p: any) => {
+    const urls = resolveGalleryPhotoUrls(p.s3_key, p.filename, 600);
+    return {
+      ...p,
+      size_bytes: Number(p.size_bytes || 0),
+      previewUrl: urls.previewUrl,
+      downloadUrl: urls.downloadUrl,
+    };
+  });
 
   return c.json({ success: true, photos });
 });
@@ -3978,9 +4010,8 @@ app.get('/api/gallery/photos/:id/download', async (c) => {
   );
   const photo = res.rows[0];
   if (!photo) return c.json({ success: false, error: 'Foto tidak ditemukan.' }, 404);
-  if (!isS3Configured()) return c.json({ success: false, error: 'Penyimpanan S3 belum terkonfigurasi.' }, 503);
-
-  const url = createS3PresignedGetUrl(photo.s3_key, 600, photo.filename);
+  const url = resolveGalleryPhotoUrls(photo.s3_key, photo.filename, 600).downloadUrl;
+  if (!url) return c.json({ success: false, error: 'Penyimpanan S3 belum terkonfigurasi.' }, 503);
   if (c.req.query('redirect') === '1') {
     return c.redirect(url, 302);
   }
@@ -4055,12 +4086,15 @@ app.get('/api/admin/gallery/overview', async (c) => {
     `),
   ]);
 
-  const photos = photosRes.rows.map((p: any) => ({
-    ...p,
-    size_bytes: Number(p.size_bytes || 0),
-    previewUrl: isS3Configured() ? createS3PresignedGetUrl(p.s3_key, 600) : '',
-    downloadUrl: isS3Configured() ? createS3PresignedGetUrl(p.s3_key, 600, p.filename) : '',
-  }));
+  const photos = photosRes.rows.map((p: any) => {
+    const urls = resolveGalleryPhotoUrls(p.s3_key, p.filename, 600);
+    return {
+      ...p,
+      size_bytes: Number(p.size_bytes || 0),
+      previewUrl: urls.previewUrl,
+      downloadUrl: urls.downloadUrl,
+    };
+  });
 
   const stats = statsRes.rows[0] || {};
   return c.json({
@@ -4112,7 +4146,10 @@ app.post('/api/admin/gallery/sync-s3', async (c) => {
   const auth = requireRoles(c, ['ADMIN', 'MEDIA']);
   if (auth instanceof Response) return auth;
   if (!isS3Configured()) {
-    return c.json({ success: false, error: 'Konfigurasi S3 belum lengkap di environment.' }, 503);
+    if (process.env.NODE_ENV === 'production') {
+      return c.json({ success: false, error: 'Konfigurasi S3 belum lengkap di environment.' }, 503);
+    }
+    return c.json({ success: true, scanned: 0, added: 0, skipped: 0, albumsCreated: 0, mode: 'local' });
   }
   const cfg = await getGalleryConfig(pool);
   const body = await c.req.json().catch(() => ({}));
@@ -4216,10 +4253,8 @@ app.delete('/api/admin/gallery/albums/:id', async (c) => {
   if (!Number.isInteger(id) || id <= 0) return c.json({ success: false, error: 'ID album tidak valid.' }, 400);
 
   const photos = await pool.query('SELECT s3_key FROM gallery_photos WHERE album_id = $1', [id]);
-  if (isS3Configured()) {
-    for (const p of photos.rows) {
-      await deleteObjectFromS3(p.s3_key);
-    }
+  for (const p of photos.rows) {
+    await deleteGalleryStoredObject(p.s3_key);
   }
   await pool.query('DELETE FROM gallery_albums WHERE id = $1', [id]);
   return c.json({ success: true, deleted: true });
@@ -4228,9 +4263,6 @@ app.delete('/api/admin/gallery/albums/:id', async (c) => {
 app.post('/api/admin/gallery/upload', async (c) => {
   const auth = requireRoles(c, ['ADMIN', 'MEDIA']);
   if (auth instanceof Response) return auth;
-  if (!isS3Configured()) {
-    return c.json({ success: false, error: 'Konfigurasi S3 belum lengkap di environment.' }, 503);
-  }
   const form = await c.req.formData().catch(() => null);
   const albumId = Number(form?.get('albumId') || 0);
   if (!Number.isInteger(albumId) || albumId <= 0) {
@@ -4262,21 +4294,28 @@ app.post('/api/admin/gallery/upload', async (c) => {
     const cleanOrig = path.basename(file.name, path.extname(file.name)).replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 60) || 'foto';
     const uniqueName = `${cleanOrig}-${Date.now()}-${crypto.randomBytes(3).toString('hex')}.${ext}`;
     const subFolder = album.s3_subpath ? album.s3_subpath.replace(/^\/+|\/+$/g, '') : album.slug;
-    const fullKey = `${cfg.s3Prefix}/${subFolder}/${uniqueName}`;
-
-    await uploadGalleryPhotoToS3(buf, fullKey, mime);
+    let storedKey = `${cfg.s3Prefix}/${subFolder}/${uniqueName}`;
+    if (isS3Configured()) {
+      await uploadGalleryPhotoToS3(buf, storedKey, mime);
+    } else {
+      const localDir = path.resolve(process.cwd(), 'public', 'uploads', 'gallery');
+      fs.mkdirSync(localDir, { recursive: true });
+      fs.writeFileSync(path.join(localDir, uniqueName), buf);
+      storedKey = `local:${uniqueName}`;
+    }
     const ins = await pool.query(
       `INSERT INTO gallery_photos (album_id, filename, s3_key, mime_type, size_bytes)
        VALUES ($1, $2, $3, $4, $5)
        RETURNING *`,
-      [album.id, file.name.slice(0, 240) || uniqueName, fullKey, mime, buf.length]
+      [album.id, file.name.slice(0, 240) || uniqueName, storedKey, mime, buf.length]
     );
     const row = ins.rows[0];
+    const urls = resolveGalleryPhotoUrls(row.s3_key, row.filename, 600);
     uploaded.push({
       ...row,
       size_bytes: Number(row.size_bytes || 0),
-      previewUrl: createS3PresignedGetUrl(row.s3_key, 600),
-      downloadUrl: createS3PresignedGetUrl(row.s3_key, 600, row.filename),
+      previewUrl: urls.previewUrl,
+      downloadUrl: urls.downloadUrl,
     });
   }
 
@@ -4292,7 +4331,7 @@ app.delete('/api/admin/gallery/photos/:id', async (c) => {
   const cur = await pool.query('SELECT * FROM gallery_photos WHERE id = $1', [id]);
   const photo = cur.rows[0];
   if (!photo) return c.json({ success: false, error: 'Foto tidak ditemukan.' }, 404);
-  if (isS3Configured()) await deleteObjectFromS3(photo.s3_key);
+  await deleteGalleryStoredObject(photo.s3_key);
   await pool.query('DELETE FROM gallery_photos WHERE id = $1', [id]);
   return c.json({ success: true, deleted: true });
 });
