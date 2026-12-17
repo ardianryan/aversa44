@@ -886,13 +886,26 @@ app.post('/api/webhooks/whatsapp', async (c) => {
   diagnostic('signature accepted');
   let data: any;
   try { data = JSON.parse(raw); } catch { return c.json({ success: false }, 400); }
-  if (data.event !== 'message' || data.payload?.is_from_me !== false ||
-      (process.env.GOWA_SESSION_ID && data.session_id !== process.env.GOWA_SESSION_ID)) { diagnostic('event or session ignored'); return c.json({ success: true }); }
-  const sender = typeof data.payload?.from === 'string' ? data.payload.from : '';
-  const chat = typeof data.payload?.chat_id === 'string' ? data.payload.chat_id : '';
+  const incomingSession = String(data.session_id || data.device_id || '');
+  const isFromMe = data.payload?.is_from_me === true;
+  if (
+    data.event !== 'message' ||
+    isFromMe ||
+    (process.env.GOWA_SESSION_ID && incomingSession !== process.env.GOWA_SESSION_ID)
+  ) {
+    diagnostic(`event or session ignored (event=${String(data.event)}, session=${incomingSession}, fromMe=${String(data.payload?.is_from_me)})`);
+    return c.json({ success: true });
+  }
+  const rawSender = typeof data.payload?.from === 'string' ? data.payload.from : '';
+  const rawChat = typeof data.payload?.chat_id === 'string' ? data.payload.chat_id : '';
+  const sender = rawSender.replace(/:\d+(?=@)/, '');
+  const chat = rawChat.replace(/:\d+(?=@)/, '');
   const bodyText = typeof data.payload?.body === 'string' ? data.payload.body.trim() : '';
   if (!/^62[0-9]{8,13}@s\.whatsapp\.net$/.test(sender) ||
-      !/^62[0-9]{8,13}@s\.whatsapp\.net$/.test(chat)) { diagnostic('sender or chat format ignored'); return c.json({ success: true }); }
+      !/^62[0-9]{8,13}@s\.whatsapp\.net$/.test(chat)) {
+    diagnostic(`sender or chat format ignored (sender=${sender}, chat=${chat})`);
+    return c.json({ success: true });
+  }
   const phone = normalizePhone(sender.split('@')[0]);
   const messageId = typeof data.payload?.id === 'string' ? data.payload.id.trim() : '';
   if (!phone || !messageId || messageId.length > 200) { diagnostic('message id missing'); return c.json({ success: true }); }
