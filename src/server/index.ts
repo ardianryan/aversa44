@@ -791,7 +791,7 @@ async function hydrateOrderResponse(orderRow: any) {
         baseUrl: process.env.QBIZ_BASE_URL || 'http://localhost:8000',
       });
       const st = await qbiz.getInvoiceStatus(orderRow.qbiz_invoice_id);
-      if (st.status === 'PAID' && Number(st.totalAmount) === Number(orderRow.total_amount)) {
+      if (st.status === 'PAID' && (st.totalAmount == null || Number(st.totalAmount) === Number(orderRow.total_amount))) {
         const c = await pool.connect();
         try {
           await c.query('BEGIN');
@@ -3955,7 +3955,7 @@ app.get('/api/gallery/donations/:code/status', async (c) => {
         baseUrl: process.env.QBIZ_BASE_URL || 'http://localhost:8000',
       });
       const st = await qbiz.getInvoiceStatus(row.qbiz_invoice_id);
-      if (st.status === 'PAID' && Number(st.totalAmount) === Number(row.total_amount)) {
+      if (st.status === 'PAID' && (st.totalAmount == null || Number(st.totalAmount) === Number(row.total_amount))) {
         const dbClient = await pool.connect();
         try {
           await dbClient.query('BEGIN');

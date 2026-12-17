@@ -237,6 +237,8 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
   const [qrisDataUrl, setQrisDataUrl] = useState<string | null>(null);
   const [uploadingProof, setUploadingProof] = useState(false);
   const [sincereConsent, setSincereConsent] = useState(false);
+  const [checkingDonationStatus, setCheckingDonationStatus] = useState(false);
+  const [pollCountdown, setPollCountdown] = useState(3);
 
   const loadPublicInfo = useCallback(async () => {
     setLoadingPublic(true);
@@ -357,12 +359,11 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
     return () => window.clearInterval(timer);
   }, [hasActiveSession]);
 
-  // Poll pending donation status every 3s
-  useEffect(() => {
-    if (!donateOpen || !activeDonation || activeDonation.payment_status === 'PAID') return;
-    const timer = window.setInterval(async () => {
+  const checkDonationStatusNow = useCallback(
+    async (donationCode: string, manual = false) => {
+      if (manual) setCheckingDonationStatus(true);
       try {
-        const res = await fetch(`/api/gallery/donations/${encodeURIComponent(activeDonation.donation_code)}/status`);
+        const res = await fetch(`/api/gallery/donations/${encodeURIComponent(donationCode)}/status`);
         const data = await res.json();
         if (res.ok && data.success && data.status === 'PAID' && data.accessToken) {
           setActiveDonation((prev) => (prev ? { ...prev, payment_status: 'PAID' } : prev));
@@ -371,15 +372,46 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
           window.history.replaceState({}, '', nextUrl);
           setDonateOpen(false);
           onNotifyRef.current('Donasi lunas! Link akses 6 jam tersimpan di browser Anda & siap disimpan ke WhatsApp.');
-        } else if (res.ok && data.success && data.status === 'REJECTED') {
+          return true;
+        }
+        if (res.ok && data.success && data.status === 'REJECTED') {
           setActiveDonation((prev) => (prev ? { ...prev, payment_status: 'REJECTED' } : prev));
+          if (manual) onNotifyRef.current('Bukti pembayaran ditolak. Silakan periksa kembali.', true);
+          return false;
+        }
+        if (manual) {
+          onNotifyRef.current('Pembayaran masih menunggu konfirmasi. Pastikan transfer sudah selesai sesuai nominal unik.', true);
         }
       } catch {
-        // Ignore transient network errors during poll
+        if (manual) onNotifyRef.current('Gagal memeriksa status pembayaran. Coba lagi sebentar.', true);
+      } finally {
+        if (manual) setCheckingDonationStatus(false);
+        setPollCountdown(3);
       }
-    }, 3000);
+      return false;
+    },
+    [],
+  );
+
+  // Poll pending donation status every 3s with visible 1s countdown
+  const activeDonationCode = activeDonation?.donation_code || '';
+  const activeDonationStatus = activeDonation?.payment_status || '';
+  useEffect(() => {
+    if (!donateOpen || !activeDonationCode || activeDonationStatus === 'PAID' || activeDonationStatus === 'REJECTED') {
+      return;
+    }
+    setPollCountdown(3);
+    const timer = window.setInterval(() => {
+      setPollCountdown((prev) => {
+        if (prev <= 1) {
+          void checkDonationStatusNow(activeDonationCode, false);
+          return 3;
+        }
+        return prev - 1;
+      });
+    }, 1000);
     return () => window.clearInterval(timer);
-  }, [donateOpen, activeDonation]);
+  }, [donateOpen, activeDonationCode, activeDonationStatus, checkDonationStatusNow]);
 
   // Reload photos when folder or search changes in unlocked mode
   useEffect(() => {
@@ -1811,6 +1843,28 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
                   ? 'Pindai QRIS di atas dengan e-wallet atau mobile banking Anda. Halaman ini otomatis terbuka begitu donasi terkonfirmasi.'
                   : 'Pindai QRIS di atas lalu unggah tangkapan layar bukti transfer agar tautan 6 jam segera dikirim ke WhatsApp Anda.'}
               </p>
+
+              {activeDonation.payment_status === 'PENDING' && (
+                <div className="pt-2 space-y-2.5">
+                  <div className="inline-flex items-center gap-2 rounded-full border border-[#A0D9CA]/40 bg-[#140117] px-3 py-1 text-[11px] font-bold text-[#A0D9CA]">
+                    <Clock className="w-3.5 h-3.5" />
+                    <span>
+                      {checkingDonationStatus
+                        ? 'Memeriksa status pembayaran...'
+                        : `Pengecekan otomatis dalam ${pollCountdown} detik`}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={checkingDonationStatus}
+                    onClick={() => void checkDonationStatusNow(activeDonation.donation_code, true)}
+                    className="w-full min-h-[44px] px-4 rounded-xl bg-gradient-to-r from-[#E09D17] to-[#F5C538] text-[#310603] text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-4 h-4 ${checkingDonationStatus ? 'animate-spin' : ''}`} />
+                    <span>{checkingDonationStatus ? 'Memeriksa Pembayaran...' : 'Cek Status Pembayaran Sekarang'}</span>
+                  </button>
+                </div>
+              )}
             </div>
 
             {activeDonation.payment_method === 'STATIC_QRIS_FALLBACK' && (
