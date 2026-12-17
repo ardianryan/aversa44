@@ -3439,7 +3439,7 @@ async function getGalleryConfig(db: { query: (sql: string, params?: any[]) => Pr
     headline: String(raw.headline || 'Galeri Dokumentasi Resmi AVERSA 44').trim(),
     subtitle: String(
       raw.subtitle ||
-        'Dukung produksi dokumentasi AVERSA 44 x SinemaTIK melalui donasi QRIS untuk membuka akses penuh dan unduhan HD selama 6 jam.'
+        'Apresiasi sukarela yang 100% dikelola untuk pengembangan Ekstrakurikuler SinemaTIK selaku Official Media Partner AVERSA 44.'
     ).trim(),
   };
 }

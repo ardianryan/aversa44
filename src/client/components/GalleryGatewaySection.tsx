@@ -1097,6 +1097,17 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
             Pastikan foto Anda tersedia di arsip sebelum berdonasi. Pindai wajah Anda terlebih dahulu, lalu buka akses penuh dan unduhan HD selama {publicInfo?.accessHours || 6} jam melalui WhatsApp.
           </p>
 
+          {/* Transparency & Appreciation Notice: 100% Voluntary for Ekskul SinemaTIK */}
+          <div className="rounded-2xl border border-[#A0D9CA]/40 bg-[#18021B]/90 p-4 space-y-1.5">
+            <div className="flex items-center gap-2 text-xs font-extrabold text-[#A0D9CA]">
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span>Apresiasi Sukarela untuk Pengembangan Ekstrakurikuler SinemaTIK</span>
+            </div>
+            <p className="text-xs sm:text-[13px] text-[#FFF5D6]/85 leading-relaxed">
+              Setiap donasi bersifat <strong className="text-[#FDF39D]">100% sukarela</strong> dan dialokasikan sepenuhnya untuk pengembangan <strong className="text-[#FDF39D]">Ekstrakurikuler SinemaTIK</strong> selaku Official Media Partner AVERSA 44: mulai dari perawatan perlengkapan kamera, biaya server penyimpanan cloud arsip HD, hingga pengembangan karya kreatif siswa pada kegiatan berikutnya.
+            </p>
+          </div>
+
           {/* 3-Step Progress Strip */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2">
             {[
@@ -1508,10 +1519,19 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
         open={donateOpen}
         onClose={() => setDonateOpen(false)}
         title="Buka Akses Galeri Foto (6 Jam)"
-        subtitle="Donasi dukungan produksi AVERSA 44 x SinemaTIK. Tautan sementara otomatis dikirim ke WhatsApp Anda."
+        subtitle="Apresiasi sukarela 100% untuk pengembangan Ekstrakurikuler SinemaTIK (Official Media Partner AVERSA 44)."
       >
         {!activeDonation ? (
           <form onSubmit={handleCreateDonation} className="space-y-4">
+            <div className="rounded-2xl border border-[#A0D9CA]/35 bg-[#18021B] p-3.5 text-xs text-[#FFF5D6]/90 leading-relaxed space-y-1">
+              <div className="font-extrabold text-[#A0D9CA] flex items-center gap-1.5">
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span>Dukungan Pengembangan Ekskul SinemaTIK</span>
+              </div>
+              <p>
+                Donasi ini merupakan apresiasi sukarela yang 100% disalurkan untuk pengembangan Ekstrakurikuler SinemaTIK selaku Official Media Partner AVERSA 44 (perawatan kamera, server penyimpanan foto HD, dan produksi media kreatif siswa).
+              </p>
+            </div>
             {donateError && (
               <div className="rounded-xl border border-[#F5B8CB]/50 bg-[#7D1B05]/40 p-3 text-xs font-bold text-[#FFF5D6]">
                 {donateError}
