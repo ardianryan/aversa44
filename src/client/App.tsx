@@ -1,5 +1,5 @@
 import { SceneMotion } from './components/motion/SceneMotion.tsx';
-import React, { Suspense, lazy, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { useParallaxStage } from './hooks/useParallaxStage.ts';
 import { StageHomeSection } from './components/StageHomeSection.tsx';
 import { TicketingSection } from './components/TicketingSection.tsx';
@@ -120,10 +120,10 @@ export function App() {
     }
   }, []);
 
-  const showToast = (msg: string) => {
+  const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
     setTimeout(() => setToastMsg(''), 3000);
-  };
+  }, []);
 
   const addTicketToCart = (tier: TicketTier, qty: number) => {
     const key = `TKT-${tier.id}`;

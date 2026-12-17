@@ -70,6 +70,11 @@ function formatFileSize(bytes: number): string {
 }
 
 export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ onNotify }) => {
+  const onNotifyRef = useRef(onNotify);
+  useEffect(() => {
+    onNotifyRef.current = onNotify;
+  }, [onNotify]);
+
   const [publicInfo, setPublicInfo] = useState<GalleryPublicInfo | null>(null);
   const [loadingPublic, setLoadingPublic] = useState(true);
 
@@ -206,7 +211,7 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
             sessionStorage.removeItem(SESSION_TOKEN_KEY);
           } catch {}
           if (new URLSearchParams(window.location.search).get('token')) {
-            onNotify(data.error || 'Tautan akses 6 jam sudah kedaluwarsa.', true);
+            onNotifyRef.current(data.error || 'Tautan akses 6 jam sudah kedaluwarsa.', true);
           }
         }
       } catch {
@@ -215,7 +220,7 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
         setCheckingSession(false);
       }
     },
-    [loadPhotos, onNotify],
+    [loadPhotos],
   );
 
   useEffect(() => {
@@ -227,8 +232,9 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
   }, [accessToken, verifySessionToken]);
 
   // Countdown tick for active 6-hour session
+  const hasActiveSession = Boolean(session);
   useEffect(() => {
-    if (!session || remainingSec <= 0) return;
+    if (!hasActiveSession) return;
     const timer = window.setInterval(() => {
       setRemainingSec((prev) => {
         if (prev <= 1) {
@@ -237,14 +243,14 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
           try {
             sessionStorage.removeItem(SESSION_TOKEN_KEY);
           } catch {}
-          onNotify('Masa akses galeri 6 jam telah berakhir.', true);
+          onNotifyRef.current('Masa akses galeri 6 jam telah berakhir.', true);
           return 0;
         }
         return prev - 1;
       });
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [session, remainingSec, onNotify]);
+  }, [hasActiveSession]);
 
   // Poll pending donation status every 3s
   useEffect(() => {
@@ -259,7 +265,7 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
           const nextUrl = `${window.location.pathname}?token=${data.accessToken}`;
           window.history.replaceState({}, '', nextUrl);
           setDonateOpen(false);
-          onNotify('Donasi lunas! Link akses 6 jam tersimpan di browser Anda & siap disimpan ke WhatsApp.');
+          onNotifyRef.current('Donasi lunas! Link akses 6 jam tersimpan di browser Anda & siap disimpan ke WhatsApp.');
         } else if (res.ok && data.success && data.status === 'REJECTED') {
           setActiveDonation((prev) => (prev ? { ...prev, payment_status: 'REJECTED' } : prev));
         }
@@ -268,7 +274,7 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
       }
     }, 3000);
     return () => window.clearInterval(timer);
-  }, [donateOpen, activeDonation, onNotify]);
+  }, [donateOpen, activeDonation]);
 
   // Reload photos when folder or search changes in unlocked mode
   useEffect(() => {
