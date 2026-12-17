@@ -134,7 +134,8 @@ const WatermarkedSinematikPreview: React.FC<{ src: string; albumName: string; si
   return (
     <div
       onContextMenu={(e) => e.preventDefault()}
-      className="relative rounded-2xl overflow-hidden border-2 border-[#F5C538]/75 bg-[#140117] shadow-xl select-none"
+      onDragStart={(e) => e.preventDefault()}
+      className="relative rounded-2xl overflow-hidden border-2 border-[#F5C538]/75 bg-[#140117] shadow-xl select-none [-webkit-touch-callout:none]"
     >
       {!loaded && <div className="aspect-[16/10] w-full animate-pulse bg-[#26042A]" />}
       <canvas
@@ -324,7 +325,6 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
               }
             }
           } catch {}
-          await loadPhotos(tok);
         } else {
           setSession(null);
           setAccessToken('');
@@ -966,6 +966,32 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
           </nav>
         </div>
 
+        {/* Priority Banner when Face-Matched Photos are Shown First */}
+        {faceFilterMatches && faceFilterMatches.length > 0 && (
+          <div className="rounded-2xl border border-[#F5C538]/55 bg-gradient-to-r from-[#310603] via-[#250428] to-[#18021B] p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <div className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#F5C538]">
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Menampilkan Foto Wajah Anda Terlebih Dahulu ({faceFilterMatches.length} foto)</span>
+              </div>
+              <p className="text-xs text-[#FFF5D6]/80">
+                Klik foto untuk pratinjau, lalu gunakan tombol Unduh untuk menyimpan resolusi HD. Ingin menjelajah foto lainnya?
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setFaceFilterMatches(null);
+                setActiveAlbumId(null);
+                setSearchQuery('');
+              }}
+              className="min-h-[44px] px-4 rounded-xl border border-[#A0D9CA]/60 bg-[#18021B] hover:bg-[#26042A] text-xs font-extrabold text-[#A0D9CA]"
+            >
+              Lihat Semua Album &amp; Foto Lainnya
+            </button>
+          </div>
+        )}
+
         {/* Folder Grid (when at root and not filtering by face/search) */}
         {!activeAlbum && !faceFilterMatches && !searchQuery && session.albums.length > 0 && (
           <div className="space-y-2.5">
@@ -1054,14 +1080,18 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
                     <button
                       type="button"
                       onClick={() => setLightboxPhoto(photo)}
-                      className="block w-full aspect-[4/3] bg-[#140117] overflow-hidden"
+                      onContextMenu={(e) => e.preventDefault()}
+                      onDragStart={(e) => e.preventDefault()}
+                      className="relative block w-full aspect-[4/3] bg-[#140117] overflow-hidden select-none [-webkit-touch-callout:none]"
                     >
                       <img
                         src={photo.previewUrl}
                         alt={photo.filename}
                         loading="lazy"
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                        draggable={false}
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300 pointer-events-none select-none"
                       />
+                      <span aria-hidden="true" className="absolute inset-0 z-10" />
                     </button>
                     {matchPct !== undefined && (
                       <span className="absolute top-2 right-2 rounded-full bg-[#310603]/95 border border-[#F5C538] px-2 py-0.5 text-[10px] font-extrabold text-[#F5C538]">
@@ -1144,9 +1174,17 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
                           <button
                             type="button"
                             onClick={() => setLightboxPhoto(photo)}
-                            className="flex items-center gap-2.5 text-left font-bold text-[#FDF39D] hover:underline"
+                            onContextMenu={(e) => e.preventDefault()}
+                            onDragStart={(e) => e.preventDefault()}
+                            className="flex items-center gap-2.5 text-left font-bold text-[#FDF39D] hover:underline select-none [-webkit-touch-callout:none]"
                           >
-                            <img src={photo.previewUrl} alt="" className="h-9 w-12 rounded object-cover border border-[#F5C538]/25 shrink-0" />
+                            <img
+                              src={photo.previewUrl}
+                              alt=""
+                              loading="lazy"
+                              draggable={false}
+                              className="h-9 w-12 rounded object-cover border border-[#F5C538]/25 shrink-0 pointer-events-none select-none"
+                            />
                             <span className="truncate max-w-[220px]">{photo.filename}</span>
                           </button>
                         </td>
@@ -1207,11 +1245,21 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
         >
           {lightboxPhoto && (
             <div className="space-y-4">
-              <div className="rounded-2xl overflow-hidden border border-[#F5C538]/40 bg-[#140117] flex justify-center">
+              <div
+                onContextMenu={(e) => e.preventDefault()}
+                onDragStart={(e) => e.preventDefault()}
+                className="relative rounded-2xl overflow-hidden border border-[#F5C538]/40 bg-[#140117] flex justify-center select-none [-webkit-touch-callout:none]"
+              >
                 <img
                   src={lightboxPhoto.previewUrl}
                   alt={lightboxPhoto.filename}
-                  className="max-h-[65dvh] w-auto object-contain"
+                  draggable={false}
+                  className="max-h-[65dvh] w-auto object-contain pointer-events-none select-none"
+                />
+                <div
+                  aria-hidden="true"
+                  onContextMenu={(e) => e.preventDefault()}
+                  className="absolute inset-0 z-10"
                 />
               </div>
               <div className="flex flex-wrap items-center justify-between gap-2">
