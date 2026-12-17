@@ -4378,6 +4378,45 @@ app.post('/api/admin/gallery/donations/:code/reject', async (c) => {
   return c.json({ success: true, donationCode: code, status: 'REJECTED' });
 });
 
+app.post('/api/admin/gallery/donations/:code/extend', async (c) => {
+  const auth = requireRoles(c, ['ADMIN', 'CASHIER', 'MEDIA']);
+  if (auth instanceof Response) return auth;
+  const code = c.req.param('code').trim().toUpperCase();
+  const body = await c.req.json().catch(() => ({}));
+  const cfg = await getGalleryConfig(pool);
+  const parsed = z.object({ hours: z.coerce.number().int().min(1).max(72).optional() }).safeParse(body);
+  const hours = parsed.success && parsed.data.hours ? parsed.data.hours : cfg.accessHours;
+
+  const res = await pool.query('SELECT * FROM gallery_donations WHERE donation_code = $1', [code]);
+  const row = res.rows[0];
+  if (!row) return c.json({ success: false, error: 'Donasi galeri tidak ditemukan.' }, 404);
+  if (row.payment_status !== 'PAID') {
+    return c.json({ success: false, error: 'Hanya donasi berstatus PAID yang bisa diperpanjang.' }, 409);
+  }
+
+  const currentExpMs = row.access_expires_at ? new Date(row.access_expires_at).getTime() : 0;
+  const baseMs = Math.max(Date.now(), Number.isFinite(currentExpMs) ? currentExpMs : 0);
+  const nextExpiresAt = new Date(baseMs + hours * 3600 * 1000);
+  const rawToken = row.access_token_plain || crypto.randomBytes(32).toString('hex');
+  const tokenHash = row.access_token_hash || crypto.createHash('sha256').update(rawToken).digest('hex');
+
+  await pool.query(
+    `UPDATE gallery_donations
+     SET access_expires_at = $1,
+         access_token_plain = $2,
+         access_token_hash = $3
+     WHERE id = $4`,
+    [nextExpiresAt.toISOString(), rawToken, tokenHash, row.id]
+  );
+
+  return c.json({
+    success: true,
+    donationCode: code,
+    addedHours: hours,
+    accessExpiresAt: nextExpiresAt.toISOString(),
+  });
+});
+
 app.post('/api/admin/gallery/donations/:code/check-qbiz', async (c) => {
   const auth = requireRoles(c, ['ADMIN', 'CASHIER', 'MEDIA']);
   if (auth instanceof Response) return auth;

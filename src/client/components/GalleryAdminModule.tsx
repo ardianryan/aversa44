@@ -73,6 +73,7 @@ export const GalleryAdminModule: React.FC<GalleryAdminModuleProps> = ({ onNotify
   } | null>(null);
   const [donationActionBusy, setDonationActionBusy] = useState(false);
   const [checkingQbizCode, setCheckingQbizCode] = useState<string | null>(null);
+  const [extendingCode, setExtendingCode] = useState<string | null>(null);
 
   // Face indexing progress
   const [indexing, setIndexing] = useState(false);
@@ -136,6 +137,37 @@ export const GalleryAdminModule: React.FC<GalleryAdminModuleProps> = ({ onNotify
       onNotify('Tautan akses galeri 6 jam disalin ke clipboard.');
     } catch {
       onNotify('Gagal menyalin tautan ke clipboard.', true);
+    }
+  };
+
+  const handleExtendDonation = async (code: string) => {
+    setExtendingCode(code);
+    try {
+      const hours = Number(data?.settings?.accessHours || 6);
+      const res = await fetch(`/api/admin/gallery/donations/${encodeURIComponent(code)}/extend`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ hours }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error || 'Gagal memperpanjang tautan.');
+      }
+      const expLabel = json.accessExpiresAt
+        ? new Date(json.accessExpiresAt).toLocaleString('id-ID', {
+            timeZone: 'Asia/Jakarta',
+            day: '2-digit',
+            month: 'short',
+            hour: '2-digit',
+            minute: '2-digit',
+          })
+        : '';
+      onNotify(`Masa aktif tautan ${code} diperpanjang +${json.addedHours} jam${expLabel ? ` (s.d. ${expLabel} WIB)` : ''}.`);
+      await loadOverview();
+    } catch (err: any) {
+      onNotify(err?.message || 'Gagal memperpanjang tautan.', true);
+    } finally {
+      setExtendingCode(null);
     }
   };
 
@@ -642,7 +674,22 @@ export const GalleryAdminModule: React.FC<GalleryAdminModuleProps> = ({ onNotify
                       </span>
                     </td>
                     <td className="p-2.5 text-[#A0D9CA]">
-                      {don.wa_sent_at ? 'Terkirim ke WA' : don.payment_status === 'PAID' ? 'Siap dipakai' : '-'}
+                      <div>
+                        {don.wa_sent_at ? 'Terkirim ke WA' : don.payment_status === 'PAID' ? 'Siap dipakai' : '-'}
+                      </div>
+                      {don.payment_status === 'PAID' && don.access_expires_at && (
+                        <div className="text-[11px] text-[#FFF5D6]/70">
+                          {new Date(don.access_expires_at).getTime() <= Date.now()
+                            ? 'Kedaluwarsa'
+                            : `s.d. ${new Date(don.access_expires_at).toLocaleString('id-ID', {
+                                timeZone: 'Asia/Jakarta',
+                                day: '2-digit',
+                                month: 'short',
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })} WIB`}
+                        </div>
+                      )}
                     </td>
                     <td className="p-2.5">
                       <div className="flex flex-wrap items-center justify-end gap-1.5">
@@ -691,6 +738,18 @@ export const GalleryAdminModule: React.FC<GalleryAdminModuleProps> = ({ onNotify
                             className="inline-flex items-center min-h-[32px] px-2.5 rounded-lg border border-[#A0D9CA]/50 bg-[#140117] text-[11px] font-bold text-[#A0D9CA] hover:bg-[#250428]"
                           >
                             Salin Link
+                          </button>
+                        )}
+                        {don.payment_status === 'PAID' && (
+                          <button
+                            type="button"
+                            disabled={extendingCode === don.donation_code}
+                            onClick={() => void handleExtendDonation(don.donation_code)}
+                            className="inline-flex items-center min-h-[32px] px-2.5 rounded-lg border border-[#F5C538]/50 bg-[#310603] text-[11px] font-bold text-[#F5C538] hover:bg-[#F5C538] hover:text-[#310603] disabled:opacity-50"
+                          >
+                            {extendingCode === don.donation_code
+                              ? 'Memperpanjang...'
+                              : `Perpanjang +${data?.settings?.accessHours || 6}j`}
                           </button>
                         )}
                       </div>
