@@ -888,11 +888,10 @@ app.post('/api/webhooks/whatsapp', async (c) => {
   try { data = JSON.parse(raw); } catch { return c.json({ success: false }, 400); }
   const incomingSession = String(data.session_id || data.device_id || '');
   const isFromMe = data.payload?.is_from_me === true;
-  if (
-    data.event !== 'message' ||
-    isFromMe ||
-    (process.env.GOWA_SESSION_ID && incomingSession !== process.env.GOWA_SESSION_ID)
-  ) {
+  const expectedSession = process.env.GOWA_SESSION_ID || '';
+  const sessionMatches =
+    !expectedSession || incomingSession === expectedSession || incomingSession === 'global_system';
+  if (data.event !== 'message' || isFromMe || !sessionMatches) {
     diagnostic(`event or session ignored (event=${String(data.event)}, session=${incomingSession}, fromMe=${String(data.payload?.is_from_me)})`);
     return c.json({ success: true });
   }
