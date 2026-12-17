@@ -196,6 +196,9 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
   const [activeAlbumId, setActiveAlbumId] = useState<number | null>(null);
   const [photos, setPhotos] = useState<GalleryPhoto[]>([]);
   const [loadingPhotos, setLoadingPhotos] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [hasMorePhotos, setHasMorePhotos] = useState(false);
+  const [totalMatchingPhotos, setTotalMatchingPhotos] = useState(0);
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
@@ -257,13 +260,20 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
   }, []);
 
   const loadPhotos = useCallback(
-    async (tok: string, opts?: { albumId?: number | null; q?: string; ids?: number[] }) => {
-      setLoadingPhotos(true);
+    async (
+      tok: string,
+      opts?: { albumId?: number | null; q?: string; ids?: number[]; offset?: number; append?: boolean },
+    ) => {
+      const isAppend = Boolean(opts?.append);
+      if (isAppend) setLoadingMore(true);
+      else setLoadingPhotos(true);
       try {
         const params = new URLSearchParams();
         if (opts?.albumId) params.set('albumId', String(opts.albumId));
         if (opts?.q?.trim()) params.set('q', opts.q.trim());
         if (opts?.ids && opts.ids.length > 0) params.set('ids', opts.ids.join(','));
+        params.set('limit', '24');
+        params.set('offset', String(opts?.offset || 0));
         const headers: Record<string, string> = {};
         if (tok) headers['X-Gallery-Token'] = tok;
         const res = await fetch(`/api/gallery/photos?${params.toString()}`, {
@@ -271,7 +281,10 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
         });
         const data = await res.json();
         if (res.ok && data.success) {
-          setPhotos(data.photos || []);
+          const incoming: GalleryPhoto[] = data.photos || [];
+          setPhotos((prev) => (isAppend ? [...prev, ...incoming] : incoming));
+          setTotalMatchingPhotos(Number(data.total ?? incoming.length));
+          setHasMorePhotos(Boolean(data.hasMore));
         } else if (res.status === 401) {
           setSession(null);
           setAccessToken('');
@@ -280,7 +293,8 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
           } catch {}
         }
       } finally {
-        setLoadingPhotos(false);
+        if (isAppend) setLoadingMore(false);
+        else setLoadingPhotos(false);
       }
     },
     [],
@@ -1153,6 +1167,33 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
                   })}
                 </tbody>
               </table>
+            </div>
+          )}
+
+          {hasMorePhotos && (
+            <div className="pt-4 flex flex-col items-center gap-2">
+              <button
+                type="button"
+                disabled={loadingMore}
+                onClick={() => {
+                  const matchIds = faceFilterMatches ? faceFilterMatches.map((m) => m.photoId) : undefined;
+                  void loadPhotos(accessToken, {
+                    albumId: activeAlbumId,
+                    q: searchQuery,
+                    ids: matchIds,
+                    offset: photos.length,
+                    append: true,
+                  });
+                }}
+                className="min-h-[44px] px-6 rounded-xl border border-[#F5C538]/60 bg-[#310603] hover:bg-[#F5C538] hover:text-[#310603] text-xs sm:text-sm font-extrabold text-[#FDF39D] transition-colors inline-flex items-center gap-2 disabled:opacity-50"
+              >
+                <RefreshCw className={`w-4 h-4 ${loadingMore ? 'animate-spin' : ''}`} />
+                <span>
+                  {loadingMore
+                    ? 'Memuat Foto...'
+                    : `Muat Lebih Banyak (${photos.length} dari ${totalMatchingPhotos} foto)`}
+                </span>
+              </button>
             </div>
           )}
         </div>

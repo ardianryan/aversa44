@@ -3653,6 +3653,13 @@ async function matchGalleryFaceDescriptors(queryVec: number[], threshold: number
   };
 }
 
+function getLocalGalleryThumbPath(s3Key: string): string | null {
+  if (!s3Key || s3Key.startsWith('local:')) return null;
+  const hash = crypto.createHash('sha1').update(String(s3Key)).digest('hex');
+  const thumbPath = path.join(process.cwd(), 'public', 'uploads', 'gallery-thumbs', `${hash}.webp`);
+  return fs.existsSync(thumbPath) ? thumbPath : null;
+}
+
 function resolveGalleryPhotoUrls(s3Key: string, filename: string, expiresInSec = 600) {
   if (s3Key.startsWith('local:')) {
     const localUrl = `/uploads/gallery/${encodeURIComponent(path.basename(s3Key.slice(6)))}`;
@@ -3729,21 +3736,20 @@ app.post('/api/gallery/public-face-search', async (c) => {
   }
 
   const teaserExp = Math.floor(Date.now() / 1000) + 180;
-  const matches = sorted.slice(0, 12).map((m, idx) => ({
-    photoId: m.photoId,
-    albumId: m.albumId,
-    albumName: m.albumName,
-    similarityPct: m.similarityPct,
-    teaserUrl: m.s3Key ? resolveGalleryPhotoUrls(m.s3Key, 'teaser.jpg', 120).previewUrl : '',
-    ...(idx === 0 && m.s3Key
-      ? {
-          watermarkedProxyUrl: `/api/gallery/teaser-proxy/${m.photoId}?exp=${teaserExp}&sig=${signGalleryTeaserProxy(
-            m.photoId,
-            teaserExp
-          )}`,
-        }
-      : {}),
-  }));
+  const matches = sorted.slice(0, 12).map((m, idx) => {
+    const hasLocalThumb = m.s3Key ? Boolean(getLocalGalleryThumbPath(m.s3Key)) : false;
+    const proxyUrl = m.s3Key
+      ? `/api/gallery/teaser-proxy/${m.photoId}?exp=${teaserExp}&sig=${signGalleryTeaserProxy(m.photoId, teaserExp)}`
+      : '';
+    return {
+      photoId: m.photoId,
+      albumId: m.albumId,
+      albumName: m.albumName,
+      similarityPct: m.similarityPct,
+      teaserUrl: hasLocalThumb ? proxyUrl : m.s3Key ? resolveGalleryPhotoUrls(m.s3Key, 'teaser.jpg', 120).previewUrl : '',
+      ...(idx === 0 && proxyUrl ? { watermarkedProxyUrl: proxyUrl } : {}),
+    };
+  });
 
   return c.json({
     success: true,
@@ -3766,6 +3772,18 @@ app.get('/api/gallery/teaser-proxy/:id', async (c) => {
   const res = await pool.query('SELECT s3_key, mime_type FROM gallery_photos WHERE id = $1', [id]);
   const photo = res.rows[0];
   if (!photo?.s3_key) return c.notFound();
+
+  const localThumb = getLocalGalleryThumbPath(photo.s3_key);
+  if (localThumb) {
+    const buf = await fs.promises.readFile(localThumb);
+    return new Response(buf, {
+      status: 200,
+      headers: {
+        'Content-Type': 'image/webp',
+        'Cache-Control': 'private, max-age=120',
+      },
+    });
+  }
 
   if (String(photo.s3_key).startsWith('local:')) {
     const filename = path.basename(String(photo.s3_key).slice('local:'.length));
@@ -4103,6 +4121,36 @@ app.get('/api/gallery/session', async (c) => {
   });
 });
 
+app.get('/api/gallery/thumb/:id', async (c) => {
+  const access = await verifyGalleryAccessToken(getGalleryTokenFromReq(c));
+  if (!access) {
+    return c.json({ success: false, error: 'Sesi galeri kedaluwarsa atau belum terbuka.' }, 401);
+  }
+  const photoId = Number(c.req.param('id'));
+  if (!Number.isInteger(photoId) || photoId <= 0) return c.notFound();
+  const res = await pool.query(
+    `SELECT p.s3_key, p.filename, p.mime_type FROM gallery_photos p JOIN gallery_albums a ON a.id = p.album_id WHERE p.id = $1 AND a.is_active = TRUE`,
+    [photoId]
+  );
+  const photo = res.rows[0];
+  if (!photo?.s3_key) return c.notFound();
+
+  const localThumb = getLocalGalleryThumbPath(photo.s3_key);
+  if (localThumb) {
+    const buf = await fs.promises.readFile(localThumb);
+    return new Response(buf, {
+      status: 200,
+      headers: {
+        'Content-Type': 'image/webp',
+        'Cache-Control': 'private, max-age=86400',
+      },
+    });
+  }
+  const urls = resolveGalleryPhotoUrls(photo.s3_key, photo.filename, 600);
+  if (!urls.previewUrl) return c.notFound();
+  return c.redirect(urls.previewUrl, 302);
+});
+
 app.get('/api/gallery/photos', async (c) => {
   const access = await verifyGalleryAccessToken(getGalleryTokenFromReq(c));
   if (!access) {
@@ -4115,6 +4163,8 @@ app.get('/api/gallery/photos', async (c) => {
   const idList = idsRaw
     ? idsRaw.split(',').map((n) => Number(n.trim())).filter((n) => Number.isInteger(n) && n > 0).slice(0, 500)
     : null;
+  const limit = Math.max(1, Math.min(100, Number(c.req.query('limit') || 24)));
+  const offset = Math.max(0, Number(c.req.query('offset') || 0));
 
   const params: any[] = [];
   const where: string[] = ['a.is_active = TRUE'];
@@ -4131,27 +4181,35 @@ app.get('/api/gallery/photos', async (c) => {
     where.push(`p.id = ANY($${params.length}::int[])`);
   }
 
+  const countRes = await pool.query(
+    `SELECT COUNT(*)::int AS total FROM gallery_photos p JOIN gallery_albums a ON a.id = p.album_id WHERE ${where.join(' AND ')}`,
+    params
+  );
+  const total = Number(countRes.rows[0]?.total || 0);
+
+  const pageParams = [...params, limit, offset];
   const res = await pool.query(
     `SELECT p.*, a.name AS album_name
      FROM gallery_photos p
      JOIN gallery_albums a ON a.id = p.album_id
      WHERE ${where.join(' AND ')}
      ORDER BY p.album_id ASC, p.filename ASC
-     LIMIT 600`,
-    params
+     LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+    pageParams
   );
 
   const photos = res.rows.map((p: any) => {
     const urls = resolveGalleryPhotoUrls(p.s3_key, p.filename, 600);
+    const hasLocalThumb = Boolean(getLocalGalleryThumbPath(p.s3_key));
     return {
       ...p,
       size_bytes: Number(p.size_bytes || 0),
-      previewUrl: urls.previewUrl,
+      previewUrl: hasLocalThumb ? `/api/gallery/thumb/${p.id}` : urls.previewUrl,
       downloadUrl: urls.downloadUrl,
     };
   });
 
-  return c.json({ success: true, photos });
+  return c.json({ success: true, photos, total, hasMore: offset + photos.length < total });
 });
 
 app.get('/api/gallery/photos/:id/download', async (c) => {
