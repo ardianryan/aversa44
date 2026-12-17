@@ -803,7 +803,12 @@ async function run() {
     const grHtml = await grRes.text();
     assert(grRes.status === 200 && grHtml.includes('AVERSA'), `Refreshable route ${galRoute} returns HTTP 200`);
     if (galRoute === '/galeri') {
-      assert(grHtml.includes('Galeri Dokumentasi Resmi AVERSA 44 x SinemaTIK'), '/galeri injects custom Gallery OG title');
+      assert(
+        grHtml.includes('Galeri Dokumentasi Resmi AVERSA 44 x SinemaTIK') && grHtml.includes('/og-banner-galeri.png'),
+        '/galeri injects custom Gallery OG title and /og-banner-galeri.png thumbnail'
+      );
+      const galOgRes = await fetch(`${BASE}/og-banner-galeri.png`);
+      assert(galOgRes.status === 200, 'Gallery OpenGraph banner /og-banner-galeri.png accessible (HTTP 200)');
     }
   }
 

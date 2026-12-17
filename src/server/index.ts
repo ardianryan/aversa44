@@ -4589,8 +4589,9 @@ if (fs.existsSync(distClientDir)) {
     } else if (['/galeri', '/foto'].includes(c.req.path.replace(/\/+$/, ''))) {
       const galTitle = 'Galeri Dokumentasi Resmi AVERSA 44 x SinemaTIK | SMAN 1 Gedeg';
       const galDesc =
-        'Akses penuh foto HD & pencarian wajah otomatis Dies Natalis ke-44 SMAN 1 Gedeg melalui donasi QRIS dengan tautan sementara 6 jam ke WhatsApp.';
+        'Pindai wajah otomatis & buka akses penuh arsip foto HD Dies Natalis ke-44 SMAN 1 Gedeg selama 6 jam via donasi QRIS.';
       const galUrl = `${PUBLIC_SITE_URL}/galeri`;
+      const galOgImage = `${PUBLIC_SITE_URL}/og-banner-galeri.png`;
       html = html
         .replace(/<title>[\s\S]*?<\/title>/, `<title>${galTitle}</title>`)
         .replace(/<meta name="description" content="[^"]*"\s*\/>/, `<meta name="description" content="${galDesc}" />`)
@@ -4598,8 +4599,14 @@ if (fs.existsSync(distClientDir)) {
         .replace(/<meta property="og:title" content="[^"]*"\s*\/>/, `<meta property="og:title" content="${galTitle}" />`)
         .replace(/<meta property="og:description" content="[^"]*"\s*\/>/, `<meta property="og:description" content="${galDesc}" />`)
         .replace(/<meta property="og:url" content="[^"]*"\s*\/>/, `<meta property="og:url" content="${galUrl}" />`)
+        .replace(/<meta property="og:image" content="[^"]*"\s*\/>/, `<meta property="og:image" content="${galOgImage}" />`)
+        .replace(
+          /<meta property="og:image:alt" content="[^"]*"\s*\/>/,
+          `<meta property="og:image:alt" content="Galeri Dokumentasi Resmi AVERSA 44 x SinemaTIK SMAN 1 Gedeg" />`
+        )
         .replace(/<meta name="twitter:title" content="[^"]*"\s*\/>/, `<meta name="twitter:title" content="${galTitle}" />`)
-        .replace(/<meta name="twitter:description" content="[^"]*"\s*\/>/, `<meta name="twitter:description" content="${galDesc}" />`);
+        .replace(/<meta name="twitter:description" content="[^"]*"\s*\/>/, `<meta name="twitter:description" content="${galDesc}" />`)
+        .replace(/<meta name="twitter:image" content="[^"]*"\s*\/>/, `<meta name="twitter:image" content="${galOgImage}" />`);
     }
     c.header('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
     c.header('Pragma', 'no-cache');
@@ -4608,6 +4615,7 @@ if (fs.existsSync(distClientDir)) {
 } else {
   app.use('/assets/*', serveStatic({ root: './public' }));
   app.use('/og-banner-aversa44.png', serveStatic({ path: './public/og-banner-aversa44.png' }));
+  app.use('/og-banner-galeri.png', serveStatic({ path: './public/og-banner-galeri.png' }));
   app.use('/twitter-banner-aversa44.png', serveStatic({ path: './public/twitter-banner-aversa44.png' }));
   app.use('/favicon.svg', serveStatic({ path: './public/favicon.svg' }));
   app.use('/favicon.png', serveStatic({ path: './public/favicon.png' }));
