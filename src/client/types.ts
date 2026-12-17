@@ -1,4 +1,4 @@
-export type ActiveTab = 'stage' | 'tickets' | 'merch' | 'wallet' | 'eyeCheck';
+export type ActiveTab = 'stage' | 'tickets' | 'merch' | 'wallet' | 'eyeCheck' | 'gallery';
 
 export interface TimelineEvent {
   id: number;
@@ -276,6 +276,80 @@ export interface MediaSponsor {
   boxed: boolean;
   is_active: boolean;
   sort_order: number;
+}
+
+export interface GalleryAlbum {
+  id: number;
+  slug: string;
+  name: string;
+  s3_subpath: string;
+  description: string;
+  sort_order: number;
+  is_active: boolean;
+  photoCount: number;
+  created_at?: string;
+}
+
+export interface GalleryPhoto {
+  id: number;
+  album_id: number;
+  album_name?: string;
+  filename: string;
+  s3_key: string;
+  mime_type: string;
+  size_bytes: number;
+  width: number;
+  height: number;
+  face_indexed: boolean;
+  previewUrl: string;
+  downloadUrl: string;
+  similarityPct?: number;
+  created_at?: string;
+}
+
+export interface GalleryDonationRecord {
+  id: number;
+  donation_code: string;
+  donor_name: string;
+  donor_phone: string;
+  amount_base: number;
+  unique_code: number;
+  total_amount: number;
+  payment_method: 'QBIZ_QRIS' | 'STATIC_QRIS_FALLBACK';
+  payment_status: 'PENDING' | 'PAID' | 'EXPIRED' | 'REJECTED';
+  qbiz_invoice_id?: string | null;
+  qbiz_qris_payload?: string | null;
+  qbiz_checkout_url?: string | null;
+  qbiz_mode?: string | null;
+  payment_proof_url?: string | null;
+  access_expires_at?: string | null;
+  wa_sent_at?: string | null;
+  paid_at?: string | null;
+  created_at: string;
+}
+
+export interface GalleryPublicInfo {
+  success: boolean;
+  albums: GalleryAlbum[];
+  totalPhotos: number;
+  indexedPhotos: number;
+  minDonation: number;
+  accessHours: number;
+  headline: string;
+  subtitle: string;
+  paymentMode: 'QBIZ_QRIS' | 'STATIC_QRIS_FALLBACK';
+  s3Configured: boolean;
+}
+
+export interface GallerySessionInfo {
+  success: boolean;
+  donorName: string;
+  donationCode: string;
+  expiresAt: string;
+  remainingSec: number;
+  albums: GalleryAlbum[];
+  totalPhotos: number;
+  indexedPhotos: number;
 }
 
 export function formatRupiah(value: number): string {

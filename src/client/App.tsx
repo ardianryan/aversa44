@@ -7,6 +7,7 @@ import { MerchStoreSection } from './components/MerchStoreSection.tsx';
 import { CheckoutModal } from './components/CheckoutModal.tsx';
 import { TicketWalletSection } from './components/TicketWalletSection.tsx';
 import { EyeCheckSection } from './components/EyeCheckSection.tsx';
+import { GalleryGatewaySection } from './components/GalleryGatewaySection.tsx';
 const OfficePortal = lazy(() => import('./components/OfficePortal.tsx').then(m => ({ default: m.OfficePortal })));
 const ObsOverlayDisplay = lazy(() => import('./pages/ObsOverlayDisplay.tsx').then(m => ({ default: m.ObsOverlayDisplay })));
 import type {
@@ -26,6 +27,7 @@ const TAB_TO_PATH: Record<ActiveTab, string> = {
   merch: '/merch',
   wallet: '/dompet-tiket',
   eyeCheck: '/periksa-mata',
+  gallery: '/galeri',
 };
 
 function resolveTabFromPath(path: string): ActiveTab {
@@ -34,6 +36,7 @@ function resolveTabFromPath(path: string): ActiveTab {
   if (clean === '/merch') return 'merch';
   if (clean === '/dompet-tiket' || clean === '/wallet') return 'wallet';
   if (clean === '/periksa-mata') return 'eyeCheck';
+  if (clean === '/galeri' || clean === '/foto') return 'gallery';
   return 'stage';
 }
 
@@ -222,6 +225,7 @@ export function App() {
     ...(catalog && !hasActiveTickets ? [] : [{ id: 'tickets' as const, label: 'E-Ticket', shortLabel: 'Tiket', slug: '/tiket' }]),
     ...(catalog && !hasActiveMerch ? [] : [{ id: 'merch' as const, label: 'Official Merch', shortLabel: 'Merch', slug: '/merch' }]),
     { id: 'wallet', label: 'Dompet Tiketku', shortLabel: 'Tiketku', slug: '/dompet-tiket' },
+    { id: 'gallery', label: 'Galeri Foto', shortLabel: 'Galeri', slug: '/galeri' },
     { id: 'eyeCheck', label: 'Periksa Mata', shortLabel: 'Mata', slug: '/periksa-mata' },
   ];
 
@@ -417,6 +421,12 @@ export function App() {
                 <EyeCheckSection onNavigateMerch={() => switchTab('merch')} />
               </SceneMotion>
             )}
+
+            {activeTab === 'gallery' && (
+              <SceneMotion key="gallery" disabled={pausedMotion || parallax.reducedMotion}>
+                <GalleryGatewaySection onNotify={showToast} />
+              </SceneMotion>
+            )}
           </>
         )}
       </main>
@@ -491,6 +501,7 @@ export function App() {
                   ...(hasActiveTickets ? [{ label: 'Loket E-Ticket', action: () => switchTab('tickets') }] : []),
                   ...(hasActiveMerch ? [{ label: 'Official Merchandise', action: () => switchTab('merch') }] : []),
                   { label: 'Dompet Tiketku', action: () => switchTab('wallet') },
+                  { label: 'Galeri Foto Dokumentasi', action: () => switchTab('gallery') },
                   { label: 'Kemitraan Sponsorship', action: () => navigateToStageSection('sponsorship') },
                 ].map((linkItem) => (
                   <li key={linkItem.label}>

@@ -305,6 +305,64 @@ export async function initDatabase() {
       created_at TIMESTAMPTZ DEFAULT NOW()
     );
 
+    CREATE TABLE IF NOT EXISTS gallery_albums (
+      id SERIAL PRIMARY KEY,
+      slug VARCHAR(140) UNIQUE NOT NULL,
+      name VARCHAR(180) NOT NULL,
+      s3_subpath VARCHAR(260) NOT NULL DEFAULT '',
+      description TEXT NOT NULL DEFAULT '',
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      is_active BOOLEAN NOT NULL DEFAULT TRUE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS gallery_photos (
+      id SERIAL PRIMARY KEY,
+      album_id INTEGER NOT NULL REFERENCES gallery_albums(id) ON DELETE CASCADE,
+      filename VARCHAR(260) NOT NULL,
+      s3_key TEXT UNIQUE NOT NULL,
+      mime_type VARCHAR(100) NOT NULL DEFAULT 'image/jpeg',
+      size_bytes BIGINT NOT NULL DEFAULT 0,
+      width INTEGER NOT NULL DEFAULT 0,
+      height INTEGER NOT NULL DEFAULT 0,
+      face_indexed BOOLEAN NOT NULL DEFAULT FALSE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS idx_gallery_photos_album ON gallery_photos(album_id);
+
+    CREATE TABLE IF NOT EXISTS gallery_face_descriptors (
+      id SERIAL PRIMARY KEY,
+      photo_id INTEGER NOT NULL REFERENCES gallery_photos(id) ON DELETE CASCADE,
+      descriptor JSONB NOT NULL,
+      box JSONB NOT NULL DEFAULT '{}'::jsonb,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS idx_gallery_face_photo ON gallery_face_descriptors(photo_id);
+
+    CREATE TABLE IF NOT EXISTS gallery_donations (
+      id SERIAL PRIMARY KEY,
+      donation_code VARCHAR(40) UNIQUE NOT NULL,
+      donor_name VARCHAR(160) NOT NULL,
+      donor_phone VARCHAR(40) NOT NULL,
+      amount_base INTEGER NOT NULL,
+      unique_code INTEGER NOT NULL DEFAULT 0,
+      total_amount INTEGER NOT NULL,
+      payment_method VARCHAR(40) NOT NULL DEFAULT 'QBIZ_QRIS',
+      payment_status VARCHAR(24) NOT NULL DEFAULT 'PENDING',
+      qbiz_invoice_id VARCHAR(140),
+      qbiz_qris_payload TEXT,
+      qbiz_checkout_url TEXT,
+      qbiz_mode VARCHAR(40),
+      payment_proof_url TEXT,
+      access_token_hash VARCHAR(128),
+      access_token_plain TEXT,
+      access_expires_at TIMESTAMPTZ,
+      wa_sent_at TIMESTAMPTZ,
+      paid_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS idx_gallery_donations_token_hash ON gallery_donations(access_token_hash);
+
     ALTER TABLE event_timeline ADD COLUMN IF NOT EXISTS is_active BOOLEAN DEFAULT TRUE;
     ALTER TABLE media_sponsors ADD COLUMN IF NOT EXISTS promo_tagline VARCHAR(240) NOT NULL DEFAULT '';
     ALTER TABLE orders ADD COLUMN IF NOT EXISTS coupon_code VARCHAR(40);
@@ -660,6 +718,14 @@ async function seedInitialData() {
       await proposalMigration.query("INSERT INTO site_settings (key, value_json) VALUES ('proposal_2026_aligned', 'true'::jsonb)");
     }
     await proposalMigration.query("UPDATE obs_overlays SET lower_third_subtitle = 'AVERSA • Action, Compassion, Celebration' WHERE lower_third_subtitle = 'AVERSA • Kemuliaan Prestasi, Api Integritas'");
+    await proposalMigration.query(`
+      INSERT INTO site_settings (key, value_json)
+      VALUES (
+        'gallery_config',
+        '{"minDonation":5000,"accessHours":6,"s3Prefix":"aversa-media/galeri","headline":"Galeri Dokumentasi Resmi AVERSA 44","subtitle":"Dukung produksi dokumentasi AVERSA 44 x SinemaTIK melalui donasi QRIS untuk membuka akses penuh dan unduhan HD selama 6 jam."}'::jsonb
+      )
+      ON CONFLICT (key) DO NOTHING
+    `);
     await proposalMigration.query('COMMIT');
   } catch (error) {
     await proposalMigration.query('ROLLBACK');

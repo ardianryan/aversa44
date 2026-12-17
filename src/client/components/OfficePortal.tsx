@@ -18,6 +18,7 @@ import {
 } from './OfficeCmsModules.tsx';
 import { MediaStudioView } from './media/MediaStudioView.tsx';
 import { ObsControllerView } from './media/ObsControllerView.tsx';
+import { GalleryAdminModule } from './GalleryAdminModule.tsx';
 import { AuroraBackground } from './reactbits/AuroraBackground.tsx';
 import { SpotlightCard } from './reactbits/SpotlightCard.tsx';
 import { ShinyText } from './reactbits/ShinyText.tsx';
@@ -45,6 +46,7 @@ type OfficeSectionId =
   | 'media-studio'
   | 'logo-media'
   | 'live-kit'
+  | 'galeri'
   | 'sponsorship'
   | 'staff';
 
@@ -63,6 +65,7 @@ const OFFICE_SLUGS: Record<OfficeSectionId, string> = {
   'media-studio': '/office/media-studio',
   'logo-media': '/office/logo-media',
   'live-kit': '/office/live-kit',
+  galeri: '/office/galeri',
   sponsorship: '/office/sponsorship',
   staff: '/office/panitia',
 };
@@ -298,6 +301,17 @@ const NAV_GROUPS: NavGroupDef[] = [
           <svg {...iconProps}>
             <path d="m22 8-6 4 6 4V8Z" />
             <rect x="2" y="6" width="14" height="12" rx="2" />
+          </svg>
+        ),
+      },
+      {
+        id: 'galeri',
+        label: 'Galeri Foto S3',
+        shortDesc: 'Sinkronisasi folder S3, upload batch, indeks wajah AI, & donasi 6 jam',
+        roles: ['ADMIN', 'MEDIA'],
+        icon: (
+          <svg {...iconProps}>
+            <path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9l-2-3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />
           </svg>
         ),
       },
@@ -848,6 +862,10 @@ export const OfficePortal: React.FC<OfficePortalProps> = ({
       );
     }
 
+    if (activeSection === 'galeri') {
+      return <GalleryAdminModule onNotify={showToast} />;
+    }
+
     if (activeSection === 'media-studio' || activeSection === 'live-kit' || activeSection === 'logo-media') {
       if (!mediaData) {
         return (
@@ -1029,7 +1047,11 @@ export const OfficePortal: React.FC<OfficePortalProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  if (activeSection === 'media-studio' || activeSection === 'live-kit' || activeSection === 'logo-media') {
+                  if (activeSection === 'galeri') {
+      return <GalleryAdminModule onNotify={showToast} />;
+    }
+
+    if (activeSection === 'media-studio' || activeSection === 'live-kit' || activeSection === 'logo-media') {
                     void loadMediaOverview();
                   } else {
                     void loadAdminOverview();

@@ -4,6 +4,16 @@ Notable changes are recorded here. Version numbers follow Semantic Versioning.
 
 ## Unreleased
 
+## 0.5.0 - 2026-12-17
+
+- Gateway Galeri Foto Donasi 6 Jam (`/galeri`, `/foto`) & Panel S3 (`/office/galeri`):
+  - Add scan-first 3-step public gallery gateway (`1. Cek Wajah Anda` -> `2. Konfirmasi Hasil` -> `3. Donasi QRIS & Buka 6 Jam`) branded as **AVERSA 44 x SinemaTIK** with rate-limited `POST /api/gallery/public-face-search`, blurred locked match previews, official anti-disappointment confirmation prompts when 0 faces match, and a general-documentation bypass sheet.
+  - Add Google Drive-style explorer UI (`GalleryGatewaySection`) with live 6-hour countdown timer, folder breadcrumbs, Grid/List toggle, filename search, multi-select download, HD lightbox, client-side `@vladmandic/face-api` search (`public/models/face-api/`), and one-click **"Tampilkan Semua Foto"** fallback.
+  - Integrate QBiz Dynamic QRIS & fallback Static-to-Dynamic QRIS (`GAL44-*`), WhatsApp 6-hour temporary link delivery via GOWA (`AVERSA YA`/`TOLAK GAL44-*`), private S3 upload (`x-amz-acl: private`), S3 `ListObjectsV2` prefix sync (`aversa-media/galeri`), and 10-minute AWS SigV4 Presigned GET URLs (`s3-storage.ts`).
+  - Add `/office/galeri` (`GalleryAdminModule`) for `ADMIN` and `MEDIA` roles with S3 prefix config & sync, album management, batch photo upload, browser-based AI face indexing, and donation tracking.
+- Media Studio Zero-Edit, Remotion 3D & Export History (`/office/media-studio`):
+  - Integrate 3-step wizard (`2. Desain & Mode`) with `Poster & Bingkai Kanvas` vs `Video Motion 3D (Remotion)` (`Royal Orbit` & `Dynamic Beat-Punch` with background-only 3D parallax, stable foreground, and ReactBits-style SVG sparkles), `H-X` countdown plaque, aligned sponsor hierarchy, Zero-Edit presets, and R2/local `studio_exports` history with delete cleanup.
+
 ## 0.4.0 - 2026-12-10
 
 - Periksa Mata Gratis bersama Natamata Optic (`/periksa-mata`):

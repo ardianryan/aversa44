@@ -3,7 +3,15 @@ import { getConnInfo } from '@hono/node-server/conninfo';
 import { isAllowedOrigin, isPrivateOrTailscaleIp, normalizeIp, resolveChallengeHostname, resolveClientIp, verifyTurnstile } from './security/edge.ts';
 import { sendWalletReply, sendWhatsappDocument, sendWhatsappMedia, sendWhatsappText } from './wallet-replies.ts';
 import { buildEyeCheckWorkbookBuffer } from './eye-check-excel.ts';
-import { deleteObjectFromS3, isS3Configured, uploadPaymentProofToS3, uploadStudioOutputToS3 } from './s3-storage.ts';
+import {
+  createS3PresignedGetUrl,
+  deleteObjectFromS3,
+  isS3Configured,
+  listS3ObjectsByPrefix,
+  uploadGalleryPhotoToS3,
+  uploadPaymentProofToS3,
+  uploadStudioOutputToS3,
+} from './s3-storage.ts';
 import { normalizePhone, otpDigest, signWalletAccess, verifyWalletAccess } from './wallet-auth.ts';
 import 'dotenv/config';
 import crypto from 'node:crypto';
@@ -910,39 +918,89 @@ app.post('/api/webhooks/whatsapp', async (c) => {
         [String(data.session_id || data.device_id || ''), messageId]
       );
       if (receipt.rowCount) {
-        const ordRes = await client.query('SELECT * FROM orders WHERE order_code = $1 FOR UPDATE', [targetOrderCode]);
-        const ord = ordRes.rows[0];
-        if (!ord) {
-          replyToAdmin = `Pesanan ${targetOrderCode} tidak ditemukan.`;
-        } else if (action === 'YA' || action === 'ACC') {
-          if (ord.payment_status === 'PAID') {
-            replyToAdmin = `Pesanan ${targetOrderCode} sudah berstatus LUNAS sebelumnya.`;
+        if (targetOrderCode.startsWith('GAL44-')) {
+          const galRes = await client.query('SELECT * FROM gallery_donations WHERE donation_code = $1 FOR UPDATE', [targetOrderCode]);
+          const gal = galRes.rows[0];
+          if (!gal) {
+            replyToAdmin = `Donasi galeri ${targetOrderCode} tidak ditemukan.`;
+          } else if (action === 'YA' || action === 'ACC') {
+            if (gal.payment_status === 'PAID') {
+              replyToAdmin = `Donasi galeri ${targetOrderCode} sudah berstatus LUNAS sebelumnya.`;
+            } else {
+              const settledGal = await settleGalleryDonation(client, gal.id);
+              const expLabel = settledGal.expiresAt.toLocaleString('id-ID', {
+                timeZone: 'Asia/Jakarta',
+                hour: '2-digit',
+                minute: '2-digit',
+                day: '2-digit',
+                month: 'short',
+              });
+              replyToAdmin = `LUNAS: Donasi galeri ${targetOrderCode} (${gal.donor_name}, Rp ${Number(gal.total_amount).toLocaleString('id-ID')}) telah disahkan. Link 6 jam dikirim ke WA donatur.`;
+              const donorPhone = normalizePhone(gal.donor_phone);
+              if (donorPhone) {
+                notifyCustomer = {
+                  phone: donorPhone,
+                  message: [
+                    `Terima kasih *${gal.donor_name}*! Donasi dokumentasi AVERSA 44 x SinemaTIK (*${targetOrderCode}*, Rp ${Number(gal.total_amount).toLocaleString('id-ID')}) telah DITERIMA.`,
+                    ``,
+                    `Buka Galeri Foto & Unduh HD (berlaku ${settledGal.accessHours} jam s.d. ${expLabel} WIB):`,
+                    `${PUBLIC_SITE_URL}/galeri?token=${settledGal.rawToken}`,
+                    ``,
+                    `Anda dapat mencari foto berdasarkan wajah atau menelusuri semua album.`,
+                  ].join('\n'),
+                };
+              }
+            }
           } else {
-            await settleOrderPayment(client, ord.id, `WA_ADMIN_${adminWa}`);
-            replyToAdmin = `LUNAS: Pesanan ${targetOrderCode} (${ord.customer_name}, Rp ${Number(ord.total_amount).toLocaleString('id-ID')}) telah disahkan dan e-ticket diaktifkan.`;
-            const custPhone = normalizePhone(ord.customer_phone);
-            if (custPhone) {
-              notifyCustomer = {
-                phone: custPhone,
-                message: `Pembayaran pesanan ${targetOrderCode} sebesar Rp ${Number(ord.total_amount).toLocaleString('id-ID')} telah DITERIMA oleh Tim SinemaTIK AVERSA 44. Buka Dompet Tiket Anda di ${PUBLIC_SITE_URL}/dompet-tiket untuk mengunduh e-ticket QR.`,
-              };
+            if (gal.payment_status === 'PAID') {
+              replyToAdmin = `Donasi galeri ${targetOrderCode} sudah berstatus LUNAS dan tidak bisa ditolak.`;
+            } else {
+              await client.query(`UPDATE gallery_donations SET payment_status = 'REJECTED' WHERE id = $1`, [gal.id]);
+              replyToAdmin = `DITOLAK: Donasi galeri ${targetOrderCode} ditandai ditolak (${rejectReason}).`;
+              const donorPhone = normalizePhone(gal.donor_phone);
+              if (donorPhone) {
+                notifyCustomer = {
+                  phone: donorPhone,
+                  message: `Bukti donasi galeri ${targetOrderCode} belum dapat disetujui (${rejectReason}). Silakan unggah ulang bukti transfer yang valid di ${PUBLIC_SITE_URL}/galeri.`,
+                };
+              }
             }
           }
         } else {
-          if (ord.payment_status === 'PAID') {
-            replyToAdmin = `Pesanan ${targetOrderCode} sudah berstatus LUNAS dan tidak bisa ditolak.`;
+          const ordRes = await client.query('SELECT * FROM orders WHERE order_code = $1 FOR UPDATE', [targetOrderCode]);
+          const ord = ordRes.rows[0];
+          if (!ord) {
+            replyToAdmin = `Pesanan ${targetOrderCode} tidak ditemukan.`;
+          } else if (action === 'YA' || action === 'ACC') {
+            if (ord.payment_status === 'PAID') {
+              replyToAdmin = `Pesanan ${targetOrderCode} sudah berstatus LUNAS sebelumnya.`;
+            } else {
+              await settleOrderPayment(client, ord.id, `WA_ADMIN_${adminWa}`);
+              replyToAdmin = `LUNAS: Pesanan ${targetOrderCode} (${ord.customer_name}, Rp ${Number(ord.total_amount).toLocaleString('id-ID')}) telah disahkan dan e-ticket diaktifkan.`;
+              const custPhone = normalizePhone(ord.customer_phone);
+              if (custPhone) {
+                notifyCustomer = {
+                  phone: custPhone,
+                  message: `Pembayaran pesanan ${targetOrderCode} sebesar Rp ${Number(ord.total_amount).toLocaleString('id-ID')} telah DITERIMA oleh Tim SinemaTIK AVERSA 44. Buka Dompet Tiket Anda di ${PUBLIC_SITE_URL}/dompet-tiket untuk mengunduh e-ticket QR.`,
+                };
+              }
+            }
           } else {
-            await client.query(
-              `UPDATE orders SET payment_status = 'REJECTED', verified_by = $1 WHERE id = $2`,
-              [`WA_REJECT_${adminWa}: ${rejectReason}`.slice(0, 120), ord.id]
-            );
-            replyToAdmin = `DITOLAK: Pesanan ${targetOrderCode} ditandai ditolak (${rejectReason}).`;
-            const custPhone = normalizePhone(ord.customer_phone);
-            if (custPhone) {
-              notifyCustomer = {
-                phone: custPhone,
-                message: `Bukti pembayaran pesanan ${targetOrderCode} belum dapat disetujui (${rejectReason}). Silakan unggah ulang bukti transfer yang valid melalui ${PUBLIC_SITE_URL}/dompet-tiket.`,
-              };
+            if (ord.payment_status === 'PAID') {
+              replyToAdmin = `Pesanan ${targetOrderCode} sudah berstatus LUNAS dan tidak bisa ditolak.`;
+            } else {
+              await client.query(
+                `UPDATE orders SET payment_status = 'REJECTED', verified_by = $1 WHERE id = $2`,
+                [`WA_REJECT_${adminWa}: ${rejectReason}`.slice(0, 120), ord.id]
+              );
+              replyToAdmin = `DITOLAK: Pesanan ${targetOrderCode} ditandai ditolak (${rejectReason}).`;
+              const custPhone = normalizePhone(ord.customer_phone);
+              if (custPhone) {
+                notifyCustomer = {
+                  phone: custPhone,
+                  message: `Bukti pembayaran pesanan ${targetOrderCode} belum dapat disetujui (${rejectReason}). Silakan unggah ulang bukti transfer yang valid melalui ${PUBLIC_SITE_URL}/dompet-tiket.`,
+                };
+              }
             }
           }
         }
@@ -1262,6 +1320,33 @@ app.post('/api/webhooks/qbiz', async (c) => {
   const dbClient = await pool.connect();
   try {
     await dbClient.query('BEGIN');
+    if (typeof data.order_id === 'string' && data.order_id.toUpperCase().startsWith('GAL44-')) {
+      const galCode = data.order_id.toUpperCase();
+      const galRes = await dbClient.query(
+        'SELECT * FROM gallery_donations WHERE donation_code = $1 FOR UPDATE',
+        [galCode]
+      );
+      if (!galRes.rows[0]) {
+        await dbClient.query('ROLLBACK');
+        return c.json({ success: false, error: 'Donation not found' }, 404);
+      }
+      const gal = galRes.rows[0];
+      if (
+        gal.payment_method !== 'QBIZ_QRIS' ||
+        !gal.qbiz_invoice_id ||
+        data.invoice_id !== gal.qbiz_invoice_id ||
+        !Number.isSafeInteger(data.amount_paid) ||
+        data.amount_paid !== Number(gal.total_amount)
+      ) {
+        await dbClient.query('ROLLBACK');
+        return c.json({ success: false, error: 'Payment details do not match donation.' }, 400);
+      }
+      const settledGal = await settleGalleryDonation(dbClient, gal.id);
+      await dbClient.query('COMMIT');
+      void notifyGalleryDonorWhatsApp(settledGal.row, settledGal.rawToken, settledGal.expiresAt, settledGal.accessHours);
+      return c.json({ success: true, donationCode: settledGal.row.donation_code, status: settledGal.row.payment_status });
+    }
+
     const orderRes = await dbClient.query(
       'SELECT id, order_code, qbiz_invoice_id, total_amount, payment_method FROM orders WHERE order_code = $1 FOR UPDATE',
       [data.order_id]
@@ -3288,6 +3373,1002 @@ app.delete('/api/admin/media/outputs/:id', async (c) => {
 });
 
 // ---------------------------------------------------------------------------
+// 6b. GATEWAY GALERI FOTO DONASI (6 JAM) + S3 STORAGE + FACE SEARCH
+// ---------------------------------------------------------------------------
+
+async function getGalleryConfig(db: { query: (sql: string, params?: any[]) => Promise<any> }) {
+  const res = await db.query('SELECT value_json FROM site_settings WHERE key = $1', ['gallery_config']);
+  const raw = res.rows[0]?.value_json || {};
+  return {
+    minDonation: Math.max(1000, Number(raw.minDonation) || 5000),
+    accessHours: Math.max(1, Math.min(48, Number(raw.accessHours) || 6)),
+    s3Prefix: String(raw.s3Prefix || 'aversa-media/galeri').trim().replace(/^\/+|\/+$/g, ''),
+    headline: String(raw.headline || 'Galeri Dokumentasi Resmi AVERSA 44').trim(),
+    subtitle: String(
+      raw.subtitle ||
+        'Dukung produksi dokumentasi AVERSA 44 x SinemaTIK melalui donasi QRIS untuk membuka akses penuh dan unduhan HD selama 6 jam.'
+    ).trim(),
+  };
+}
+
+async function settleGalleryDonation(dbClient: { query: (sql: string, params?: any[]) => Promise<any> }, donationId: number) {
+  const curRes = await dbClient.query('SELECT * FROM gallery_donations WHERE id = $1 FOR UPDATE', [donationId]);
+  const cur = curRes.rows[0];
+  if (!cur) throw new Error('Donasi galeri tidak ditemukan.');
+  const cfg = await getGalleryConfig(dbClient);
+  if (cur.payment_status === 'PAID' && cur.access_token_plain && cur.access_expires_at) {
+    return {
+      row: cur,
+      rawToken: String(cur.access_token_plain),
+      expiresAt: new Date(cur.access_expires_at),
+      accessHours: cfg.accessHours,
+    };
+  }
+  const rawToken = crypto.randomBytes(32).toString('hex');
+  const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+  const expiresAt = new Date(Date.now() + cfg.accessHours * 3600 * 1000);
+  const updRes = await dbClient.query(
+    `UPDATE gallery_donations
+     SET payment_status = 'PAID',
+         access_token_hash = $1,
+         access_token_plain = $2,
+         access_expires_at = $3,
+         paid_at = COALESCE(paid_at, NOW())
+     WHERE id = $4
+     RETURNING *`,
+    [tokenHash, rawToken, expiresAt.toISOString(), donationId]
+  );
+  return { row: updRes.rows[0], rawToken, expiresAt, accessHours: cfg.accessHours };
+}
+
+async function notifyGalleryDonorWhatsApp(donation: any, rawToken: string, expiresAt: Date, accessHours: number) {
+  try {
+    const donorPhone = normalizePhone(String(donation.donor_phone || ''));
+    if (!donorPhone || donation.wa_sent_at) return;
+    const expLabel = expiresAt.toLocaleString('id-ID', {
+      timeZone: 'Asia/Jakarta',
+      hour: '2-digit',
+      minute: '2-digit',
+      day: '2-digit',
+      month: 'short',
+    });
+    const message = [
+      `Terima kasih *${donation.donor_name}*! Donasi dokumentasi AVERSA 44 x SinemaTIK (*${donation.donation_code}*, Rp ${Number(donation.total_amount).toLocaleString('id-ID')}) telah LUNAS.`,
+      ``,
+      `Buka Galeri Foto & Unduh HD (berlaku ${accessHours} jam s.d. ${expLabel} WIB):`,
+      `${PUBLIC_SITE_URL}/galeri?token=${rawToken}`,
+      ``,
+      `Di dalam galeri tersedia filter pengenalan wajah (selfie) atau tampilkan semua foto.`,
+    ].join('\n');
+    await sendWhatsappText(donorPhone, message);
+    await pool.query('UPDATE gallery_donations SET wa_sent_at = NOW() WHERE id = $1', [donation.id]);
+  } catch (err) {
+    console.error('[gallery] WA notify failed:', err);
+  }
+}
+
+async function verifyGalleryAccessToken(rawToken: string) {
+  const token = rawToken.trim();
+  if (!/^[a-f0-9]{64}$/i.test(token)) return null;
+  const hashHex = crypto.createHash('sha256').update(token).digest('hex');
+  const res = await pool.query(
+    `SELECT id, donation_code, donor_name, total_amount, payment_status, access_token_hash, access_expires_at
+     FROM gallery_donations
+     WHERE access_token_hash = $1 AND payment_status = 'PAID'`,
+    [hashHex]
+  );
+  const row = res.rows[0];
+  if (!row || !row.access_token_hash || !row.access_expires_at) return null;
+  const a = Buffer.from(String(row.access_token_hash), 'utf8');
+  const b = Buffer.from(hashHex, 'utf8');
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  if (new Date(row.access_expires_at).getTime() <= Date.now()) return null;
+  return row;
+}
+
+function getGalleryTokenFromReq(c: any): string {
+  return String(c.req.header('X-Gallery-Token') || c.req.query('token') || '').trim();
+}
+
+function slugifyGalleryLabel(label: string): string {
+  const s = label
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 80);
+  return s || `album-${Date.now()}`;
+}
+
+app.get('/api/gallery/public-info', async (c) => {
+  const [cfg, albumsRes, countsRes, pubCfgRes] = await Promise.all([
+    getGalleryConfig(pool),
+    pool.query(`
+      SELECT a.id, a.slug, a.name, a.s3_subpath, a.description, a.sort_order, a.is_active,
+             COUNT(p.id)::int AS "photoCount"
+      FROM gallery_albums a
+      LEFT JOIN gallery_photos p ON p.album_id = a.id
+      WHERE a.is_active = TRUE
+      GROUP BY a.id
+      ORDER BY a.sort_order ASC, a.id DESC
+    `),
+    pool.query(`
+      SELECT COUNT(*)::int AS total,
+             COUNT(*) FILTER (WHERE face_indexed = TRUE)::int AS indexed
+      FROM gallery_photos p
+      JOIN gallery_albums a ON a.id = p.album_id
+      WHERE a.is_active = TRUE
+    `),
+    pool.query('SELECT value_json FROM site_settings WHERE key = $1', ['public_config']),
+  ]);
+  const pubCfg = pubCfgRes.rows[0]?.value_json || {};
+  const paymentMode =
+    !Boolean(pubCfg.fallbackQrisForce) && qrisEnabled ? 'QBIZ_QRIS' : 'STATIC_QRIS_FALLBACK';
+
+  return c.json({
+    success: true,
+    albums: albumsRes.rows,
+    totalPhotos: Number(countsRes.rows[0]?.total || 0),
+    indexedPhotos: Number(countsRes.rows[0]?.indexed || 0),
+    minDonation: cfg.minDonation,
+    accessHours: cfg.accessHours,
+    headline: cfg.headline,
+    subtitle: cfg.subtitle,
+    paymentMode,
+    s3Configured: isS3Configured(),
+  });
+});
+
+async function matchGalleryFaceDescriptors(queryVec: number[], threshold: number) {
+  const [descRes, countsRes] = await Promise.all([
+    pool.query(`
+      SELECT d.photo_id, d.descriptor, p.album_id, p.s3_key, a.name AS album_name
+      FROM gallery_face_descriptors d
+      JOIN gallery_photos p ON p.id = d.photo_id
+      JOIN gallery_albums a ON a.id = p.album_id
+      WHERE a.is_active = TRUE
+    `),
+    pool.query(`
+      SELECT COUNT(*)::int AS total,
+             COUNT(*) FILTER (WHERE p.face_indexed = TRUE)::int AS indexed
+      FROM gallery_photos p
+      JOIN gallery_albums a ON a.id = p.album_id
+      WHERE a.is_active = TRUE
+    `),
+  ]);
+
+  const bestByPhoto = new Map<
+    number,
+    { distance: number; albumId: number; albumName: string; s3Key: string }
+  >();
+  for (const row of descRes.rows) {
+    const vec = Array.isArray(row.descriptor) ? row.descriptor : [];
+    if (vec.length !== 128) continue;
+    let sumSq = 0;
+    for (let i = 0; i < 128; i++) {
+      const diff = Number(queryVec[i]) - Number(vec[i]);
+      sumSq += diff * diff;
+    }
+    const dist = Math.sqrt(sumSq);
+    if (dist <= threshold) {
+      const prev = bestByPhoto.get(row.photo_id);
+      if (!prev || dist < prev.distance) {
+        bestByPhoto.set(row.photo_id, {
+          distance: dist,
+          albumId: Number(row.album_id),
+          albumName: String(row.album_name || 'Galeri'),
+          s3Key: String(row.s3_key || ''),
+        });
+      }
+    }
+  }
+
+  const sorted = Array.from(bestByPhoto.entries())
+    .sort((a, b) => a[1].distance - b[1].distance)
+    .map(([photoId, info]) => ({
+      photoId,
+      albumId: info.albumId,
+      albumName: info.albumName,
+      s3Key: info.s3Key,
+      distance: Number(info.distance.toFixed(4)),
+      similarityPct: Math.max(50, Math.min(99, Math.round((1 - info.distance) * 100))),
+    }));
+
+  return {
+    sorted,
+    totalPhotos: Number(countsRes.rows[0]?.total || 0),
+    indexedPhotos: Number(countsRes.rows[0]?.indexed || 0),
+  };
+}
+
+app.post('/api/gallery/public-face-search', async (c) => {
+  const ip = String((c as any).get('clientIp') || 'unknown');
+  const now = Date.now();
+  const key = `gal-public-face:${ip}`;
+  const old = buckets.get(key);
+  if (!old || old.until <= now) {
+    buckets.set(key, { count: 1, until: now + 5 * 60 * 1000 });
+  } else if (++old.count > 20) {
+    return c.json({ success: false, error: 'Terlalu banyak pemindaian wajah. Coba lagi beberapa menit lagi.' }, 429);
+  }
+
+  const body = await c.req.json().catch(() => null);
+  const schema = z.object({
+    descriptor: z.array(z.number().finite()).length(128),
+    threshold: z.number().min(0.25).max(0.8).optional(),
+  });
+  const parsed = schema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ success: false, error: 'Vektor wajah tidak valid (harus 128 dimensi).' }, 400);
+  }
+
+  const { sorted, totalPhotos, indexedPhotos } = await matchGalleryFaceDescriptors(
+    parsed.data.descriptor,
+    parsed.data.threshold ?? 0.55
+  );
+
+  const albumMap = new Map<number, { albumId: number; albumName: string; count: number }>();
+  for (const m of sorted) {
+    const existing = albumMap.get(m.albumId);
+    if (existing) existing.count++;
+    else albumMap.set(m.albumId, { albumId: m.albumId, albumName: m.albumName, count: 1 });
+  }
+
+  const matches = sorted.slice(0, 12).map((m) => ({
+    photoId: m.photoId,
+    albumId: m.albumId,
+    albumName: m.albumName,
+    similarityPct: m.similarityPct,
+    teaserUrl: isS3Configured() && m.s3Key ? createS3PresignedGetUrl(m.s3Key, 120) : '',
+  }));
+
+  return c.json({
+    success: true,
+    matchedCount: sorted.length,
+    allPhotoIds: sorted.map((m) => m.photoId),
+    albums: Array.from(albumMap.values()),
+    matches,
+    totalPhotos,
+    indexedPhotos,
+  });
+});
+
+app.post('/api/gallery/donations', async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const cfg = await getGalleryConfig(pool);
+  const schema = z.object({
+    donorName: z.string().trim().min(2, 'Nama lengkap minimal 2 karakter.').max(120),
+    donorPhone: z.string().trim().min(8, 'Nomor WhatsApp aktif wajib diisi.').max(30),
+    amountBase: z.coerce
+      .number()
+      .int()
+      .min(cfg.minDonation, `Minimal donasi Rp ${cfg.minDonation.toLocaleString('id-ID')}.`)
+      .max(10000000, 'Nominal donasi maksimal Rp 10.000.000.'),
+    turnstileToken: z.string().optional(),
+  });
+  const parsed = schema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ success: false, error: parsed.error.issues[0]?.message || 'Data donasi tidak valid.' }, 400);
+  }
+  const challengeError = await checkChallenge(c, parsed.data.turnstileToken, 'gallery');
+  if (challengeError) return challengeError;
+
+  const { donorName, donorPhone, amountBase } = parsed.data;
+  const pubCfgRes = await pool.query('SELECT value_json FROM site_settings WHERE key = $1', ['public_config']);
+  const siteCfg = pubCfgRes.rows[0]?.value_json || {};
+  const hasFallbackQris =
+    typeof siteCfg.fallbackQrisStaticPayload === 'string' && isValidEmvQris(siteCfg.fallbackQrisStaticPayload);
+  const useFallback = Boolean(siteCfg.fallbackQrisForce) || !qrisEnabled;
+  if (useFallback && !hasFallbackQris) {
+    return c.json({ success: false, error: 'Pembayaran QRIS donasi belum tersedia saat ini.' }, 503);
+  }
+
+  const donationCode = `GAL44-${new Date().toISOString().slice(2, 10).replace(/-/g, '')}-${Math.floor(1000 + Math.random() * 9000)}`;
+  const usedRes = await pool.query(
+    `SELECT total_amount FROM gallery_donations WHERE payment_status = 'PENDING' AND created_at > NOW() - INTERVAL '1 hour'`
+  );
+  const usedTotals = new Set(usedRes.rows.map((r: any) => Number(r.total_amount)));
+  let uniqueCode = 0;
+  for (let i = 0; i < 50; i++) {
+    const candidate = Math.floor(11 + Math.random() * 880);
+    if (!usedTotals.has(amountBase + candidate)) {
+      uniqueCode = candidate;
+      break;
+    }
+  }
+  if (uniqueCode === 0) uniqueCode = Math.floor(100 + Math.random() * 899);
+
+  const inv = await createQrisInvoiceWithFallback(
+    {
+      orderId: donationCode,
+      amount: amountBase,
+      merchantId: process.env.QBIZ_MERCHANT_ID || 'mrc_toko_1',
+      callbackUrl: `${PUBLIC_SITE_URL}/api/webhooks/qbiz`,
+      redirectUrl: `${PUBLIC_SITE_URL}/galeri`,
+      customerName: donorName,
+      customerPhone: donorPhone,
+      items: [{ name: 'Donasi Galeri Dokumentasi AVERSA 44 x SinemaTIK', quantity: 1, price: amountBase }],
+    },
+    uniqueCode,
+    {
+      staticQrisPayload: typeof siteCfg.fallbackQrisStaticPayload === 'string' ? siteCfg.fallbackQrisStaticPayload : '',
+      forceFallback: useFallback,
+    }
+  );
+
+  const paymentMethod = inv.mode === 'STATIC_DYNAMIC_FALLBACK' ? 'STATIC_QRIS_FALLBACK' : 'QBIZ_QRIS';
+  const insRes = await pool.query(
+    `INSERT INTO gallery_donations (
+       donation_code, donor_name, donor_phone, amount_base, unique_code, total_amount,
+       payment_method, payment_status, qbiz_invoice_id, qbiz_qris_payload, qbiz_checkout_url, qbiz_mode
+     ) VALUES ($1, $2, $3, $4, $5, $6, $7, 'PENDING', $8, $9, $10, $11)
+     RETURNING id, donation_code, donor_name, donor_phone, amount_base, unique_code, total_amount, payment_method, payment_status, qbiz_invoice_id, qbiz_qris_payload, qbiz_checkout_url, qbiz_mode, created_at`,
+    [
+      donationCode,
+      donorName,
+      donorPhone,
+      amountBase,
+      inv.uniqueCode,
+      inv.totalAmount,
+      paymentMethod,
+      inv.id,
+      inv.qrisPayload,
+      inv.checkoutUrl,
+      inv.mode || 'QBIZ_LOCAL_COMPAT',
+    ]
+  );
+
+  const qrisDataUrl = inv.qrisPayload ? await toQrDataUrl(inv.qrisPayload) : null;
+  return c.json({ success: true, donation: insRes.rows[0], qrisDataUrl }, 201);
+});
+
+app.post('/api/gallery/donations/:code/upload-proof', async (c) => {
+  const code = c.req.param('code').trim().toUpperCase();
+  const curRes = await pool.query('SELECT * FROM gallery_donations WHERE donation_code = $1', [code]);
+  const cur = curRes.rows[0];
+  if (!cur) return c.json({ success: false, error: 'Kode donasi tidak ditemukan.' }, 404);
+  if (cur.payment_status === 'PAID') return c.json({ success: false, error: 'Donasi sudah lunas.' }, 400);
+
+  const form = await c.req.formData().catch(() => null);
+  const file = form?.get('proofFile');
+  if (!(file instanceof File) || file.size <= 0) {
+    return c.json({ success: false, error: 'Mohon unggah file gambar bukti transfer QRIS.' }, 400);
+  }
+  if (file.size > 8 * 1024 * 1024) {
+    return c.json({ success: false, error: 'Ukuran file bukti maksimal 8 MB.' }, 400);
+  }
+  const buf = Buffer.from(await file.arrayBuffer());
+  const isPng = buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
+  const isJpg = buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+  const isWebp = buf.length >= 12 && buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP';
+  if (!isPng && !isJpg && !isWebp) {
+    return c.json({ success: false, error: 'Hanya file gambar PNG, JPG, atau WebP yang diizinkan.' }, 400);
+  }
+  const ext = isPng ? 'png' : isJpg ? 'jpg' : 'webp';
+  const mime = isPng ? 'image/png' : isJpg ? 'image/jpeg' : 'image/webp';
+  const filename = `${code}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.${ext}`;
+  let uploadedUrl = '';
+  if (isS3Configured()) {
+    const stored = await uploadPaymentProofToS3(buf, filename, mime);
+    uploadedUrl = stored.url;
+  } else {
+    const uploadDir = path.resolve(process.cwd(), 'public', 'uploads', 'payments');
+    fs.mkdirSync(uploadDir, { recursive: true });
+    fs.writeFileSync(path.join(uploadDir, filename), buf);
+    uploadedUrl = `/uploads/payments/${filename}`;
+  }
+
+  const upd = await pool.query(
+    `UPDATE gallery_donations SET payment_proof_url = $1, payment_status = 'PENDING' WHERE id = $2 RETURNING *`,
+    [uploadedUrl, cur.id]
+  );
+
+  try {
+    const cfgRes = await pool.query('SELECT value_json FROM site_settings WHERE key = $1', ['public_config']);
+    const adminWa = normalizePhone(String(cfgRes.rows[0]?.value_json?.adminPaymentWhatsapp || ''));
+    if (adminWa) {
+      const caption = [
+        `*BUKTI DONASI GALERI FOTO - AVERSA 44*`,
+        `Kode: *${code}*`,
+        `Nama: ${cur.donor_name}`,
+        `WA Donatur: ${cur.donor_phone}`,
+        `Total: *Rp ${Number(cur.total_amount).toLocaleString('id-ID')}*`,
+        ``,
+        `Balas pesan ini untuk verifikasi:`,
+        `*AVERSA YA ${code}*`,
+        `atau`,
+        `*AVERSA TOLAK ${code} [alasan]*`,
+      ].join('\n');
+      if (/^https?:\/\//i.test(uploadedUrl)) {
+        await sendWhatsappMedia(adminWa, uploadedUrl, caption);
+      } else {
+        await sendWhatsappText(adminWa, caption);
+      }
+    }
+  } catch (err) {
+    console.error('[gallery upload-proof] admin WA notify failed:', err);
+  }
+
+  return c.json({ success: true, paymentProofUrl: upd.rows[0].payment_proof_url });
+});
+
+app.get('/api/gallery/donations/:code/status', async (c) => {
+  const code = c.req.param('code').trim().toUpperCase();
+  const res = await pool.query('SELECT * FROM gallery_donations WHERE donation_code = $1', [code]);
+  let row = res.rows[0];
+  if (!row) return c.json({ success: false, error: 'Donasi tidak ditemukan.' }, 404);
+
+  if (row.payment_status === 'PENDING' && row.payment_method === 'QBIZ_QRIS' && row.qbiz_invoice_id && row.qbiz_mode === 'QBIZ_LIVE') {
+    try {
+      const qbiz = new QBizClient({
+        apiKey: process.env.QBIZ_API_KEY || 'local_test_only_qbiz_api_key_not_for_production',
+        baseUrl: process.env.QBIZ_BASE_URL || 'http://localhost:8000',
+      });
+      const st = await qbiz.getInvoiceStatus(row.qbiz_invoice_id);
+      if (st.status === 'PAID' && Number(st.totalAmount) === Number(row.total_amount)) {
+        const dbClient = await pool.connect();
+        try {
+          await dbClient.query('BEGIN');
+          const settled = await settleGalleryDonation(dbClient, row.id);
+          await dbClient.query('COMMIT');
+          row = settled.row;
+          void notifyGalleryDonorWhatsApp(settled.row, settled.rawToken, settled.expiresAt, settled.accessHours);
+        } finally {
+          dbClient.release();
+        }
+      }
+    } catch {
+      // Non-fatal if QBiz service is unreachable
+    }
+  }
+
+  const paid = row.payment_status === 'PAID';
+  return c.json({
+    success: true,
+    donationCode: row.donation_code,
+    status: row.payment_status,
+    totalAmount: row.total_amount,
+    accessToken: paid ? row.access_token_plain : null,
+    expiresAt: paid ? row.access_expires_at : null,
+    unlockUrl: paid && row.access_token_plain ? `${PUBLIC_SITE_URL}/galeri?token=${row.access_token_plain}` : null,
+  });
+});
+
+app.post('/api/gallery/donations/:code/simulate-qbiz-webhook', async (c) => {
+  if (process.env.NODE_ENV === 'production') return c.notFound();
+  const code = c.req.param('code').trim().toUpperCase();
+  const res = await pool.query('SELECT * FROM gallery_donations WHERE donation_code = $1', [code]);
+  const gal = res.rows[0];
+  if (!gal) return c.json({ success: false, error: 'Donasi tidak ditemukan.' }, 404);
+
+  const payloadObj = {
+    event: 'payment.success',
+    invoice_id: gal.qbiz_invoice_id || `inv_gal_sim_${Date.now()}`,
+    order_id: gal.donation_code,
+    amount_paid: Number(gal.total_amount),
+    paid_at: new Date().toISOString(),
+  };
+  const rawBody = JSON.stringify(payloadObj);
+  const sig = signQbizWebhookBody(rawBody, QBIZ_WEBHOOK_SECRET);
+  const isValid = await QBizClient.verifyWebhookSignature(rawBody, sig, QBIZ_WEBHOOK_SECRET);
+  if (!isValid) {
+    return c.json({ success: false, error: 'Internal signature mismatch' }, 500);
+  }
+
+  const dbClient = await pool.connect();
+  let settled: Awaited<ReturnType<typeof settleGalleryDonation>>;
+  try {
+    await dbClient.query('BEGIN');
+    settled = await settleGalleryDonation(dbClient, gal.id);
+    await dbClient.query('COMMIT');
+  } catch (err) {
+    await dbClient.query('ROLLBACK');
+    throw err;
+  } finally {
+    dbClient.release();
+  }
+
+  void notifyGalleryDonorWhatsApp(settled.row, settled.rawToken, settled.expiresAt, settled.accessHours);
+  return c.json({
+    success: true,
+    signatureVerified: true,
+    donationCode: settled.row.donation_code,
+    status: settled.row.payment_status,
+  });
+});
+
+app.get('/api/gallery/session', async (c) => {
+  const token = getGalleryTokenFromReq(c);
+  const access = await verifyGalleryAccessToken(token);
+  if (!access) {
+    return c.json({ success: false, error: 'Tautan akses galeri tidak valid atau masa aktif 6 jam telah habis.' }, 401);
+  }
+
+  const [albumsRes, countsRes] = await Promise.all([
+    pool.query(`
+      SELECT a.id, a.slug, a.name, a.s3_subpath, a.description, a.sort_order, a.is_active,
+             COUNT(p.id)::int AS "photoCount"
+      FROM gallery_albums a
+      LEFT JOIN gallery_photos p ON p.album_id = a.id
+      WHERE a.is_active = TRUE
+      GROUP BY a.id
+      ORDER BY a.sort_order ASC, a.id DESC
+    `),
+    pool.query(`
+      SELECT COUNT(*)::int AS total,
+             COUNT(*) FILTER (WHERE face_indexed = TRUE)::int AS indexed
+      FROM gallery_photos p
+      JOIN gallery_albums a ON a.id = p.album_id
+      WHERE a.is_active = TRUE
+    `),
+  ]);
+
+  const remainingSec = Math.max(0, Math.floor((new Date(access.access_expires_at).getTime() - Date.now()) / 1000));
+  return c.json({
+    success: true,
+    donorName: access.donor_name,
+    donationCode: access.donation_code,
+    expiresAt: access.access_expires_at,
+    remainingSec,
+    albums: albumsRes.rows,
+    totalPhotos: Number(countsRes.rows[0]?.total || 0),
+    indexedPhotos: Number(countsRes.rows[0]?.indexed || 0),
+  });
+});
+
+app.get('/api/gallery/photos', async (c) => {
+  const access = await verifyGalleryAccessToken(getGalleryTokenFromReq(c));
+  if (!access) {
+    return c.json({ success: false, error: 'Sesi galeri kedaluwarsa atau belum terbuka.' }, 401);
+  }
+
+  const albumId = Number(c.req.query('albumId') || 0);
+  const q = String(c.req.query('q') || '').trim().toLowerCase();
+  const idsRaw = String(c.req.query('ids') || '').trim();
+  const idList = idsRaw
+    ? idsRaw.split(',').map((n) => Number(n.trim())).filter((n) => Number.isInteger(n) && n > 0).slice(0, 500)
+    : null;
+
+  const params: any[] = [];
+  const where: string[] = ['a.is_active = TRUE'];
+  if (albumId > 0) {
+    params.push(albumId);
+    where.push(`p.album_id = $${params.length}`);
+  }
+  if (q) {
+    params.push(`%${q}%`);
+    where.push(`(LOWER(p.filename) LIKE $${params.length} OR LOWER(a.name) LIKE $${params.length})`);
+  }
+  if (idList && idList.length > 0) {
+    params.push(idList);
+    where.push(`p.id = ANY($${params.length}::int[])`);
+  }
+
+  const res = await pool.query(
+    `SELECT p.*, a.name AS album_name
+     FROM gallery_photos p
+     JOIN gallery_albums a ON a.id = p.album_id
+     WHERE ${where.join(' AND ')}
+     ORDER BY p.album_id ASC, p.filename ASC
+     LIMIT 600`,
+    params
+  );
+
+  const photos = res.rows.map((p: any) => ({
+    ...p,
+    size_bytes: Number(p.size_bytes || 0),
+    previewUrl: isS3Configured() ? createS3PresignedGetUrl(p.s3_key, 600) : '',
+    downloadUrl: isS3Configured() ? createS3PresignedGetUrl(p.s3_key, 600, p.filename) : '',
+  }));
+
+  return c.json({ success: true, photos });
+});
+
+app.get('/api/gallery/photos/:id/download', async (c) => {
+  const access = await verifyGalleryAccessToken(getGalleryTokenFromReq(c));
+  if (!access) {
+    return c.json({ success: false, error: 'Sesi galeri kedaluwarsa atau belum terbuka.' }, 401);
+  }
+  const photoId = Number(c.req.param('id'));
+  if (!Number.isInteger(photoId) || photoId <= 0) {
+    return c.json({ success: false, error: 'ID foto tidak valid.' }, 400);
+  }
+  const res = await pool.query(
+    `SELECT p.* FROM gallery_photos p JOIN gallery_albums a ON a.id = p.album_id WHERE p.id = $1 AND a.is_active = TRUE`,
+    [photoId]
+  );
+  const photo = res.rows[0];
+  if (!photo) return c.json({ success: false, error: 'Foto tidak ditemukan.' }, 404);
+  if (!isS3Configured()) return c.json({ success: false, error: 'Penyimpanan S3 belum terkonfigurasi.' }, 503);
+
+  const url = createS3PresignedGetUrl(photo.s3_key, 600, photo.filename);
+  if (c.req.query('redirect') === '1') {
+    return c.redirect(url, 302);
+  }
+  return c.json({ success: true, url, filename: photo.filename });
+});
+
+app.post('/api/gallery/face-search', async (c) => {
+  const access = await verifyGalleryAccessToken(getGalleryTokenFromReq(c));
+  if (!access) {
+    return c.json({ success: false, error: 'Sesi galeri kedaluwarsa atau belum terbuka.' }, 401);
+  }
+  const body = await c.req.json().catch(() => null);
+  const schema = z.object({
+    descriptor: z.array(z.number().finite()).length(128),
+    threshold: z.number().min(0.25).max(0.8).optional(),
+  });
+  const parsed = schema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ success: false, error: 'Vektor wajah tidak valid (harus 128 dimensi).' }, 400);
+  }
+  const { sorted } = await matchGalleryFaceDescriptors(
+    parsed.data.descriptor,
+    parsed.data.threshold ?? 0.55
+  );
+  const matches = sorted.map((m) => ({
+    photoId: m.photoId,
+    distance: m.distance,
+    similarityPct: m.similarityPct,
+  }));
+
+  return c.json({
+    success: true,
+    photoIds: matches.map((m) => m.photoId),
+    matches,
+  });
+});
+
+// Admin & Media Routes: Gallery Management (/office/galeri)
+app.get('/api/admin/gallery/overview', async (c) => {
+  const auth = requireRoles(c, ['ADMIN', 'MEDIA']);
+  if (auth instanceof Response) return auth;
+  const [cfg, albumsRes, photosRes, donationsRes, statsRes] = await Promise.all([
+    getGalleryConfig(pool),
+    pool.query(`
+      SELECT a.*, COUNT(p.id)::int AS "photoCount"
+      FROM gallery_albums a
+      LEFT JOIN gallery_photos p ON p.album_id = a.id
+      GROUP BY a.id
+      ORDER BY a.sort_order ASC, a.id DESC
+    `),
+    pool.query(`
+      SELECT p.*, a.name AS album_name
+      FROM gallery_photos p
+      JOIN gallery_albums a ON a.id = p.album_id
+      ORDER BY p.created_at DESC, p.id DESC
+      LIMIT 120
+    `),
+    pool.query(`
+      SELECT id, donation_code, donor_name, donor_phone, amount_base, unique_code, total_amount,
+             payment_method, payment_status, payment_proof_url, access_expires_at, wa_sent_at, paid_at, created_at
+      FROM gallery_donations
+      ORDER BY created_at DESC, id DESC
+      LIMIT 60
+    `),
+    pool.query(`
+      SELECT
+        (SELECT COUNT(*)::int FROM gallery_photos) AS total_photos,
+        (SELECT COUNT(*)::int FROM gallery_photos WHERE face_indexed = TRUE) AS indexed_photos,
+        (SELECT COUNT(*)::int FROM gallery_face_descriptors) AS total_faces,
+        (SELECT COALESCE(SUM(total_amount), 0)::bigint FROM gallery_donations WHERE payment_status = 'PAID') AS total_revenue,
+        (SELECT COUNT(*)::int FROM gallery_donations WHERE payment_status = 'PAID') AS paid_count
+    `),
+  ]);
+
+  const photos = photosRes.rows.map((p: any) => ({
+    ...p,
+    size_bytes: Number(p.size_bytes || 0),
+    previewUrl: isS3Configured() ? createS3PresignedGetUrl(p.s3_key, 600) : '',
+    downloadUrl: isS3Configured() ? createS3PresignedGetUrl(p.s3_key, 600, p.filename) : '',
+  }));
+
+  const stats = statsRes.rows[0] || {};
+  return c.json({
+    success: true,
+    settings: cfg,
+    s3Configured: isS3Configured(),
+    albums: albumsRes.rows,
+    photos,
+    donations: donationsRes.rows,
+    stats: {
+      totalPhotos: Number(stats.total_photos || 0),
+      indexedPhotos: Number(stats.indexed_photos || 0),
+      totalFaces: Number(stats.total_faces || 0),
+      paidCount: Number(stats.paid_count || 0),
+      totalRevenue: auth.role === 'ADMIN' ? Number(stats.total_revenue || 0) : null,
+    },
+  });
+});
+
+app.put('/api/admin/gallery/settings', async (c) => {
+  const auth = requireRoles(c, ['ADMIN', 'MEDIA']);
+  if (auth instanceof Response) return auth;
+  const body = await c.req.json().catch(() => null);
+  const schema = z.object({
+    s3Prefix: z.string().trim().min(2).max(180),
+    minDonation: z.coerce.number().int().min(1000).max(500000),
+    accessHours: z.coerce.number().int().min(1).max(48),
+    headline: z.string().trim().min(3).max(140),
+    subtitle: z.string().trim().min(3).max(320),
+  });
+  const parsed = schema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ success: false, error: parsed.error.issues[0]?.message || 'Pengaturan tidak valid.' }, 400);
+  }
+  const value = {
+    ...parsed.data,
+    s3Prefix: parsed.data.s3Prefix.replace(/^\/+|\/+$/g, ''),
+  };
+  await pool.query(
+    `INSERT INTO site_settings (key, value_json, updated_at)
+     VALUES ('gallery_config', $1::jsonb, NOW())
+     ON CONFLICT (key) DO UPDATE SET value_json = EXCLUDED.value_json, updated_at = NOW()`,
+    [JSON.stringify(value)]
+  );
+  return c.json({ success: true, settings: value });
+});
+
+app.post('/api/admin/gallery/sync-s3', async (c) => {
+  const auth = requireRoles(c, ['ADMIN', 'MEDIA']);
+  if (auth instanceof Response) return auth;
+  if (!isS3Configured()) {
+    return c.json({ success: false, error: 'Konfigurasi S3 belum lengkap di environment.' }, 503);
+  }
+  const cfg = await getGalleryConfig(pool);
+  const body = await c.req.json().catch(() => ({}));
+  const rawPrefix = typeof body?.s3Prefix === 'string' && body.s3Prefix.trim() ? body.s3Prefix.trim() : cfg.s3Prefix;
+  const cleanPrefix = rawPrefix.replace(/^\/+|\/+$/g, '');
+  const listPrefix = cleanPrefix ? `${cleanPrefix}/` : '';
+
+  const objects = await listS3ObjectsByPrefix(listPrefix);
+  const imgExts = /\.(jpe?g|png|webp)$/i;
+  const client = await pool.connect();
+  let added = 0;
+  let skipped = 0;
+  let albumsCreated = 0;
+  const albumCache = new Map<string, number>();
+
+  try {
+    await client.query('BEGIN');
+    const existingAlbums = await client.query('SELECT id, slug FROM gallery_albums');
+    for (const a of existingAlbums.rows) {
+      albumCache.set(a.slug, a.id);
+    }
+
+    for (const obj of objects) {
+      if (!imgExts.test(obj.key) || obj.size === 0) continue;
+      const rel = listPrefix && obj.key.startsWith(listPrefix) ? obj.key.slice(listPrefix.length) : obj.key;
+      const parts = rel.split('/').filter(Boolean);
+      const filename = parts[parts.length - 1] || obj.key.split('/').pop() || 'photo.jpg';
+      const folderName = parts.length > 1 ? parts[0]! : 'Dokumentasi Utama';
+      const albumSlug = slugifyGalleryLabel(folderName);
+
+      let albumId = albumCache.get(albumSlug);
+      if (!albumId) {
+        const albIns = await client.query(
+          `INSERT INTO gallery_albums (slug, name, s3_subpath, description)
+           VALUES ($1, $2, $3, $4)
+           ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name
+           RETURNING id`,
+          [albumSlug, folderName.replace(/[-_]+/g, ' '), folderName, `Album sinkronisasi S3 (${folderName})`]
+        );
+        albumId = Number(albIns.rows[0].id);
+        albumCache.set(albumSlug, albumId);
+        albumsCreated++;
+      }
+
+      const lowerName = filename.toLowerCase();
+      const mimeType = lowerName.endsWith('.png') ? 'image/png' : lowerName.endsWith('.webp') ? 'image/webp' : 'image/jpeg';
+      const photoIns = await client.query(
+        `INSERT INTO gallery_photos (album_id, filename, s3_key, mime_type, size_bytes)
+         VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (s3_key) DO NOTHING
+         RETURNING id`,
+        [albumId, filename.slice(0, 250), obj.key, mimeType, obj.size]
+      );
+      if (photoIns.rowCount) added++;
+      else skipped++;
+    }
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+
+  return c.json({
+    success: true,
+    scanned: objects.length,
+    added,
+    skipped,
+    albumsCreated,
+    prefix: listPrefix,
+  });
+});
+
+app.post('/api/admin/gallery/albums', async (c) => {
+  const auth = requireRoles(c, ['ADMIN', 'MEDIA']);
+  if (auth instanceof Response) return auth;
+  const body = await c.req.json().catch(() => null);
+  const schema = z.object({
+    name: z.string().trim().min(2).max(150),
+    description: z.string().trim().max(300).optional(),
+  });
+  const parsed = schema.safeParse(body);
+  if (!parsed.success) return c.json({ success: false, error: 'Nama album minimal 2 karakter.' }, 400);
+
+  const slug = slugifyGalleryLabel(parsed.data.name);
+  const res = await pool.query(
+    `INSERT INTO gallery_albums (slug, name, s3_subpath, description)
+     VALUES ($1, $2, $1, $3)
+     ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name, description = EXCLUDED.description
+     RETURNING *`,
+    [slug, parsed.data.name, parsed.data.description || '']
+  );
+  return c.json({ success: true, album: { ...res.rows[0], photoCount: 0 } }, 201);
+});
+
+app.delete('/api/admin/gallery/albums/:id', async (c) => {
+  const auth = requireRoles(c, ['ADMIN', 'MEDIA']);
+  if (auth instanceof Response) return auth;
+  const id = Number(c.req.param('id'));
+  if (!Number.isInteger(id) || id <= 0) return c.json({ success: false, error: 'ID album tidak valid.' }, 400);
+
+  const photos = await pool.query('SELECT s3_key FROM gallery_photos WHERE album_id = $1', [id]);
+  if (isS3Configured()) {
+    for (const p of photos.rows) {
+      await deleteObjectFromS3(p.s3_key);
+    }
+  }
+  await pool.query('DELETE FROM gallery_albums WHERE id = $1', [id]);
+  return c.json({ success: true, deleted: true });
+});
+
+app.post('/api/admin/gallery/upload', async (c) => {
+  const auth = requireRoles(c, ['ADMIN', 'MEDIA']);
+  if (auth instanceof Response) return auth;
+  if (!isS3Configured()) {
+    return c.json({ success: false, error: 'Konfigurasi S3 belum lengkap di environment.' }, 503);
+  }
+  const form = await c.req.formData().catch(() => null);
+  const albumId = Number(form?.get('albumId') || 0);
+  if (!Number.isInteger(albumId) || albumId <= 0) {
+    return c.json({ success: false, error: 'Pilih album tujuan terlebih dahulu.' }, 400);
+  }
+  const albRes = await pool.query('SELECT * FROM gallery_albums WHERE id = $1', [albumId]);
+  const album = albRes.rows[0];
+  if (!album) return c.json({ success: false, error: 'Album tidak ditemukan.' }, 404);
+
+  const cfg = await getGalleryConfig(pool);
+  const rawFiles = form?.getAll('files') || [];
+  const files = rawFiles.filter((f): f is File => f instanceof File && f.size > 0);
+  if (!files.length) return c.json({ success: false, error: 'Pilih minimal 1 foto untuk diunggah.' }, 400);
+
+  const uploaded: any[] = [];
+  for (const file of files) {
+    if (file.size > 20 * 1024 * 1024) {
+      return c.json({ success: false, error: `Ukuran file ${file.name} melebihi batas 20 MB.` }, 400);
+    }
+    const buf = Buffer.from(await file.arrayBuffer());
+    const isPng = buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
+    const isJpg = buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+    const isWebp = buf.length >= 12 && buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP';
+    if (!isPng && !isJpg && !isWebp) {
+      return c.json({ success: false, error: `Format ${file.name} harus JPG, PNG, atau WebP.` }, 400);
+    }
+    const ext = isPng ? 'png' : isJpg ? 'jpg' : 'webp';
+    const mime = isPng ? 'image/png' : isJpg ? 'image/jpeg' : 'image/webp';
+    const cleanOrig = path.basename(file.name, path.extname(file.name)).replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 60) || 'foto';
+    const uniqueName = `${cleanOrig}-${Date.now()}-${crypto.randomBytes(3).toString('hex')}.${ext}`;
+    const subFolder = album.s3_subpath ? album.s3_subpath.replace(/^\/+|\/+$/g, '') : album.slug;
+    const fullKey = `${cfg.s3Prefix}/${subFolder}/${uniqueName}`;
+
+    await uploadGalleryPhotoToS3(buf, fullKey, mime);
+    const ins = await pool.query(
+      `INSERT INTO gallery_photos (album_id, filename, s3_key, mime_type, size_bytes)
+       VALUES ($1, $2, $3, $4, $5)
+       RETURNING *`,
+      [album.id, file.name.slice(0, 240) || uniqueName, fullKey, mime, buf.length]
+    );
+    const row = ins.rows[0];
+    uploaded.push({
+      ...row,
+      size_bytes: Number(row.size_bytes || 0),
+      previewUrl: createS3PresignedGetUrl(row.s3_key, 600),
+      downloadUrl: createS3PresignedGetUrl(row.s3_key, 600, row.filename),
+    });
+  }
+
+  return c.json({ success: true, uploaded }, 201);
+});
+
+app.delete('/api/admin/gallery/photos/:id', async (c) => {
+  const auth = requireRoles(c, ['ADMIN', 'MEDIA']);
+  if (auth instanceof Response) return auth;
+  const id = Number(c.req.param('id'));
+  if (!Number.isInteger(id) || id <= 0) return c.json({ success: false, error: 'ID foto tidak valid.' }, 400);
+
+  const cur = await pool.query('SELECT * FROM gallery_photos WHERE id = $1', [id]);
+  const photo = cur.rows[0];
+  if (!photo) return c.json({ success: false, error: 'Foto tidak ditemukan.' }, 404);
+  if (isS3Configured()) await deleteObjectFromS3(photo.s3_key);
+  await pool.query('DELETE FROM gallery_photos WHERE id = $1', [id]);
+  return c.json({ success: true, deleted: true });
+});
+
+app.get('/api/admin/gallery/unindexed-photos', async (c) => {
+  const auth = requireRoles(c, ['ADMIN', 'MEDIA']);
+  if (auth instanceof Response) return auth;
+  const res = await pool.query(
+    `SELECT id, album_id, filename, s3_key, mime_type FROM gallery_photos WHERE face_indexed = FALSE ORDER BY id ASC LIMIT 20`
+  );
+  const photos = res.rows.map((p: any) => ({
+    ...p,
+    proxyUrl: `/api/admin/gallery/photo-proxy/${p.id}`,
+  }));
+  return c.json({ success: true, photos });
+});
+
+app.get('/api/admin/gallery/photo-proxy/:id', async (c) => {
+  const auth = requireRoles(c, ['ADMIN', 'MEDIA']);
+  if (auth instanceof Response) return auth;
+  const id = Number(c.req.param('id'));
+  if (!Number.isInteger(id) || id <= 0) return c.json({ success: false, error: 'ID foto tidak valid.' }, 400);
+  const res = await pool.query('SELECT s3_key, mime_type FROM gallery_photos WHERE id = $1', [id]);
+  const photo = res.rows[0];
+  if (!photo) return c.notFound();
+  if (!isS3Configured()) return c.json({ success: false, error: 'S3 belum terkonfigurasi.' }, 503);
+
+  const signedUrl = createS3PresignedGetUrl(photo.s3_key, 300);
+  const upstream = await fetch(signedUrl, { signal: AbortSignal.timeout(15000) });
+  if (!upstream.ok) return c.json({ success: false, error: 'Gagal mengambil foto dari S3.' }, 502);
+  const buf = Buffer.from(await upstream.arrayBuffer());
+  c.header('Content-Type', photo.mime_type || 'image/jpeg');
+  c.header('Cache-Control', 'private, max-age=300');
+  return c.body(buf);
+});
+
+app.post('/api/admin/gallery/face-descriptors', async (c) => {
+  const auth = requireRoles(c, ['ADMIN', 'MEDIA']);
+  if (auth instanceof Response) return auth;
+  const body = await c.req.json().catch(() => null);
+  const schema = z.object({
+    photoId: z.coerce.number().int().positive(),
+    descriptors: z.array(
+      z.object({
+        descriptor: z.array(z.number().finite()).length(128),
+        box: z.record(z.string(), z.number().finite()).optional(),
+      })
+    ).max(40),
+  });
+  const parsed = schema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ success: false, error: 'Payload deskriptor wajah tidak valid.' }, 400);
+  }
+  const { photoId, descriptors } = parsed.data;
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('DELETE FROM gallery_face_descriptors WHERE photo_id = $1', [photoId]);
+    for (const item of descriptors) {
+      await client.query(
+        'INSERT INTO gallery_face_descriptors (photo_id, descriptor, box) VALUES ($1, $2::jsonb, $3::jsonb)',
+        [photoId, JSON.stringify(item.descriptor), JSON.stringify(item.box || {})]
+      );
+    }
+    await client.query('UPDATE gallery_photos SET face_indexed = TRUE WHERE id = $1', [photoId]);
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+  return c.json({ success: true, photoId, facesCount: descriptors.length });
+});
+
+// ---------------------------------------------------------------------------
 // 7. SEO CRAWLER ENDPOINTS (/sitemap.xml, /robots.txt) & PRODUCTION ASSETS
 // ---------------------------------------------------------------------------
 
@@ -3307,6 +4388,7 @@ app.get('/sitemap.xml', (c) => {
   <url><loc>${PUBLIC_SITE_URL}/#rangkaian</loc><lastmod>${today}</lastmod><changefreq>weekly</changefreq><priority>0.8</priority></url>
   <url><loc>${PUBLIC_SITE_URL}/#sponsorship</loc><lastmod>${today}</lastmod><changefreq>weekly</changefreq><priority>0.7</priority></url>
   <url><loc>${PUBLIC_SITE_URL}/periksa-mata</loc><lastmod>${today}</lastmod><changefreq>weekly</changefreq><priority>0.8</priority></url>
+  <url><loc>${PUBLIC_SITE_URL}/galeri</loc><lastmod>${today}</lastmod><changefreq>daily</changefreq><priority>0.9</priority></url>
 </urlset>`);
 });
 
@@ -3332,7 +4414,7 @@ app.onError((err, c) => {
   return c.html(renderBrandedErrorHtml(500), 500);
 });
 
-const SPA_ROUTES = new Set(['/', '/tiket', '/tickets', '/merch', '/dompet-tiket', '/wallet', '/periksa-mata', '/obs', '/office']);
+const SPA_ROUTES = new Set(['/', '/tiket', '/tickets', '/merch', '/dompet-tiket', '/wallet', '/periksa-mata', '/galeri', '/foto', '/obs', '/office']);
 const isKnownSpaPath = (pathname: string): boolean => {
   const clean = pathname.replace(/\/+$/, '') || '/';
   return SPA_ROUTES.has(clean) || clean.startsWith('/office/');
@@ -3383,6 +4465,20 @@ if (fs.existsSync(distClientDir)) {
         .replace(/<meta name="twitter:title" content="[^"]*"\s*\/>/, `<meta name="twitter:title" content="${eyeTitle}" />`)
         .replace(/<meta name="twitter:description" content="[^"]*"\s*\/>/, `<meta name="twitter:description" content="${eyeDesc}" />`)
         .replace(/<meta name="twitter:image" content="[^"]*"\s*\/>/, `<meta name="twitter:image" content="${eyeOgImage}" />`);
+    } else if (['/galeri', '/foto'].includes(c.req.path.replace(/\/+$/, ''))) {
+      const galTitle = 'Galeri Dokumentasi Resmi AVERSA 44 x SinemaTIK | SMAN 1 Gedeg';
+      const galDesc =
+        'Akses penuh foto HD & pencarian wajah otomatis Dies Natalis ke-44 SMAN 1 Gedeg melalui donasi QRIS dengan tautan sementara 6 jam ke WhatsApp.';
+      const galUrl = `${PUBLIC_SITE_URL}/galeri`;
+      html = html
+        .replace(/<title>[\s\S]*?<\/title>/, `<title>${galTitle}</title>`)
+        .replace(/<meta name="description" content="[^"]*"\s*\/>/, `<meta name="description" content="${galDesc}" />`)
+        .replace(/<link rel="canonical" href="[^"]*"\s*\/>/, `<link rel="canonical" href="${galUrl}" />`)
+        .replace(/<meta property="og:title" content="[^"]*"\s*\/>/, `<meta property="og:title" content="${galTitle}" />`)
+        .replace(/<meta property="og:description" content="[^"]*"\s*\/>/, `<meta property="og:description" content="${galDesc}" />`)
+        .replace(/<meta property="og:url" content="[^"]*"\s*\/>/, `<meta property="og:url" content="${galUrl}" />`)
+        .replace(/<meta name="twitter:title" content="[^"]*"\s*\/>/, `<meta name="twitter:title" content="${galTitle}" />`)
+        .replace(/<meta name="twitter:description" content="[^"]*"\s*\/>/, `<meta name="twitter:description" content="${galDesc}" />`);
     }
     c.header('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
     c.header('Pragma', 'no-cache');

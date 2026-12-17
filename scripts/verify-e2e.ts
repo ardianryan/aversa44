@@ -797,6 +797,153 @@ async function run() {
   });
   assert(studioDelRes.status === 200, 'Media crew deletes studio export history & cleans up storage');
 
+  // 13. Gateway Galeri Foto Donasi (6 Jam), S3 Sync, QBiz Webhook & Face Search
+  for (const galRoute of ['/galeri', '/foto', '/office/galeri']) {
+    const grRes = await fetch(`${BASE}${galRoute}`);
+    const grHtml = await grRes.text();
+    assert(grRes.status === 200 && grHtml.includes('AVERSA'), `Refreshable route ${galRoute} returns HTTP 200`);
+    if (galRoute === '/galeri') {
+      assert(grHtml.includes('Galeri Dokumentasi Resmi AVERSA 44 x SinemaTIK'), '/galeri injects custom Gallery OG title');
+    }
+  }
+
+  const albRes = await fetch(`${BASE}/api/admin/gallery/albums`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: mediaCookie },
+    body: JSON.stringify({ name: 'E2E Album Galeri', description: 'Album uji otomatis E2E' }),
+  });
+  const albJson = await albRes.json();
+  assert(albRes.status === 201 && Boolean(albJson.album?.id), 'Media crew creates Gallery Album');
+
+  const galForm = new FormData();
+  galForm.append('albumId', String(albJson.album.id));
+  galForm.append('files', new Blob([tinyPng], { type: 'image/png' }), 'e2e-gallery-sample.png');
+  const galUpRes = await fetch(`${BASE}/api/admin/gallery/upload`, {
+    method: 'POST',
+    headers: { Cookie: mediaCookie },
+    body: galForm,
+  });
+  const galUpJson = await galUpRes.json();
+  const uploadedPhotoId = galUpJson.uploaded?.[0]?.id;
+  assert(
+    galUpRes.status === 201 && Boolean(uploadedPhotoId) && String(galUpJson.uploaded[0].previewUrl || '').includes('X-Amz-Signature='),
+    'Media crew uploads photo to private S3 and receives Presigned GET URL'
+  );
+
+  const syncRes = await fetch(`${BASE}/api/admin/gallery/sync-s3`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: mediaCookie },
+    body: JSON.stringify({}),
+  });
+  const syncJson = await syncRes.json();
+  assert(syncRes.status === 200 && syncJson.success === true && Number.isInteger(syncJson.scanned), 'Admin/Media sync-s3 scans bucket cleanly');
+
+  const lowDonRes = await fetch(`${BASE}/api/gallery/donations`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ donorName: 'Raka Uji', donorPhone: '081234567890', amountBase: 1000 }),
+  });
+  assert(lowDonRes.status === 400, 'Gallery donation below minimum rejected with HTTP 400');
+
+  const donRes = await fetch(`${BASE}/api/gallery/donations`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ donorName: 'Nadia Galeri E2E', donorPhone: '081234567891', amountBase: 10000 }),
+  });
+  const donJson = await donRes.json();
+  assert(
+    donRes.status === 201 && String(donJson.donation?.donation_code || '').startsWith('GAL44-') && Boolean(donJson.qrisDataUrl),
+    `Gallery donation created (${donJson.donation?.donation_code}) with QBiz QRIS`
+  );
+
+  const badTokSession = await fetch(`${BASE}/api/gallery/session?token=${'a'.repeat(64)}`);
+  assert(badTokSession.status === 401, 'Gallery session rejects invalid token with HTTP 401');
+
+  const simGalRes = await fetch(`${BASE}/api/gallery/donations/${donJson.donation.donation_code}/simulate-qbiz-webhook`, {
+    method: 'POST',
+  });
+  assert(simGalRes.status === 200, 'Signed QBiz webhook settles gallery donation');
+
+  const statusGalRes = await fetch(`${BASE}/api/gallery/donations/${donJson.donation.donation_code}/status`);
+  const statusGalJson = await statusGalRes.json();
+  const galToken = statusGalJson.accessToken;
+  assert(
+    statusGalRes.status === 200 && statusGalJson.status === 'PAID' && /^[a-f0-9]{64}$/i.test(galToken),
+    'Settled gallery donation issues 6-hour cryptographically signed token'
+  );
+
+  const okSessionRes = await fetch(`${BASE}/api/gallery/session`, {
+    headers: { 'X-Gallery-Token': galToken },
+  });
+  const okSessionJson = await okSessionRes.json();
+  assert(
+    okSessionRes.status === 200 && okSessionJson.remainingSec > 3600 && okSessionJson.albums?.length >= 1,
+    'Gallery session validates token and returns 6-hour countdown & albums'
+  );
+
+  const sampleVec = Array.from({ length: 128 }, (_, i) => Number((Math.sin(i + 1) * 0.1).toFixed(6)));
+  const fdRes = await fetch(`${BASE}/api/admin/gallery/face-descriptors`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: mediaCookie },
+    body: JSON.stringify({ photoId: uploadedPhotoId, descriptors: [{ descriptor: sampleVec, box: { x: 10, y: 10, width: 40, height: 40 } }] }),
+  });
+  assert(fdRes.status === 200, 'Media crew stores 128-d face descriptor for gallery photo');
+
+  const pubFaceHitRes = await fetch(`${BASE}/api/gallery/public-face-search`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ descriptor: sampleVec }),
+  });
+  const pubFaceHitJson = await pubFaceHitRes.json();
+  assert(
+    pubFaceHitRes.status === 200 &&
+      pubFaceHitJson.matchedCount >= 1 &&
+      Array.isArray(pubFaceHitJson.albums) &&
+      pubFaceHitJson.albums.length >= 1 &&
+      String(pubFaceHitJson.matches?.[0]?.teaserUrl || '').includes('X-Amz-Signature=') &&
+      !pubFaceHitJson.matches?.[0]?.downloadUrl,
+    'Public pre-donation face-search returns matched count & blurred teaser without exposing downloadUrl'
+  );
+
+  const unmatchedVec = Array.from({ length: 128 }, (_, i) => Number((Math.cos(i + 5) * 0.9).toFixed(6)));
+  const pubFaceMissRes = await fetch(`${BASE}/api/gallery/public-face-search`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ descriptor: unmatchedVec }),
+  });
+  const pubFaceMissJson = await pubFaceMissRes.json();
+  assert(
+    pubFaceMissRes.status === 200 && pubFaceMissJson.matchedCount === 0,
+    'Public pre-donation face-search returns 0 matches for unmatched face'
+  );
+
+  const faceSearchRes = await fetch(`${BASE}/api/gallery/face-search`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Gallery-Token': galToken },
+    body: JSON.stringify({ descriptor: sampleVec }),
+  });
+  const faceSearchJson = await faceSearchRes.json();
+  assert(
+    faceSearchRes.status === 200 && Array.isArray(faceSearchJson.photoIds) && faceSearchJson.photoIds.includes(uploadedPhotoId),
+    'Gallery face-search matches uploaded photo via Euclidean distance'
+  );
+
+  const photosListRes = await fetch(`${BASE}/api/gallery/photos?albumId=${albJson.album.id}`, {
+    headers: { 'X-Gallery-Token': galToken },
+  });
+  const photosListJson = await photosListRes.json();
+  assert(
+    photosListRes.status === 200 &&
+      photosListJson.photos?.some((p: any) => p.id === uploadedPhotoId && String(p.downloadUrl).includes('X-Amz-Signature=')),
+    'Token-gated /api/gallery/photos returns Presigned S3 URLs'
+  );
+
+  const albDelRes = await fetch(`${BASE}/api/admin/gallery/albums/${albJson.album.id}`, {
+    method: 'DELETE',
+    headers: { Cookie: adminCookie },
+  });
+  assert(albDelRes.status === 200, 'Admin cleans up temporary Gallery Album & S3 objects');
+
   console.log('--- ALL E2E TESTS PASSED ---');
 }
 

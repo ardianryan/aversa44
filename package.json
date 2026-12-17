@@ -1,6 +1,6 @@
 {
   "name": "aversa44",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "type": "module",
   "description": "Website Resmi Dies Natalis ke-44 SMA Negeri 1 Gedeg AVERSA — E-Ticketing, Official Merch Store, Gate QR Scanner & 3D Stage",
@@ -20,6 +20,7 @@
     "@ffmpeg/util": "^0.12.2",
     "@hono/node-server": "^2.1.11",
     "@remotion/player": "^4.0.549",
+    "@vladmandic/face-api": "^1.7.15",
     "animejs": "^4.5.0",
     "dotenv": "^18.0.10",
     "gsap": "^3.15.1",

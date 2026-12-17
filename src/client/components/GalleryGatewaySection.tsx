@@ -1,0 +1,1541 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  IconCamera as Camera,
+  IconCheck as Check,
+  IconCheckCircle as CheckCircle2,
+  IconClock as Clock,
+  IconDownload as Download,
+  IconFolder as Folder,
+  IconFolderOpen as FolderOpen,
+  IconGrid as Grid,
+  IconHeart as Heart,
+  IconImage as ImageIcon,
+  IconList as LayoutList,
+  IconLock as Lock,
+  IconRefresh as RefreshCw,
+  IconSearch as Search,
+  IconSparkles as Sparkles,
+  IconUpload as Upload,
+  IconX as X,
+} from './ui/GalleryIcons.tsx';
+import { ResponsiveSheet } from './ui/ResponsiveSheet.tsx';
+import { TurnstileChallenge } from './ui/TurnstileChallenge.tsx';
+import { extractSingleFaceDescriptor } from '../utils/faceRecognition.ts';
+import type {
+  GalleryAlbum,
+  GalleryDonationRecord,
+  GalleryPhoto,
+  GalleryPublicInfo,
+  GallerySessionInfo,
+} from '../types.ts';
+import { formatRupiah } from '../types.ts';
+
+interface GalleryGatewaySectionProps {
+  onNotify: (msg: string, isError?: boolean) => void;
+}
+
+const SESSION_TOKEN_KEY = 'aversa44_gallery_token';
+const PRECHECK_MATCHES_KEY = 'aversa44_gallery_precheck_matches';
+
+interface PreCheckMatchPreview {
+  photoId: number;
+  albumId: number;
+  albumName: string;
+  similarityPct: number;
+  teaserUrl: string;
+}
+
+interface PreCheckResult {
+  matchedCount: number;
+  allPhotoIds: number[];
+  albums: Array<{ albumId: number; albumName: string; count: number }>;
+  matches: PreCheckMatchPreview[];
+  totalPhotos: number;
+  indexedPhotos: number;
+}
+
+function formatCountdown(sec: number): string {
+  const safe = Math.max(0, Math.floor(sec));
+  const hrs = Math.floor(safe / 3600);
+  const mins = Math.floor((safe % 3600) / 60);
+  const secs = safe % 60;
+  return [hrs, mins, secs].map((n) => String(n).padStart(2, '0')).join(':');
+}
+
+function formatFileSize(bytes: number): string {
+  if (!bytes || bytes <= 0) return '-';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ onNotify }) => {
+  const [publicInfo, setPublicInfo] = useState<GalleryPublicInfo | null>(null);
+  const [loadingPublic, setLoadingPublic] = useState(true);
+
+  const [accessToken, setAccessToken] = useState<string>(() => {
+    const params = new URLSearchParams(window.location.search);
+    const urlToken = (params.get('token') || '').trim();
+    if (urlToken) return urlToken;
+    try {
+      return sessionStorage.getItem(SESSION_TOKEN_KEY) || '';
+    } catch {
+      return '';
+    }
+  });
+  const [session, setSession] = useState<GallerySessionInfo | null>(null);
+  const [checkingSession, setCheckingSession] = useState(false);
+  const [remainingSec, setRemainingSec] = useState(0);
+
+  // Google Drive Explorer State
+  const [activeAlbumId, setActiveAlbumId] = useState<number | null>(null);
+  const [photos, setPhotos] = useState<GalleryPhoto[]>([]);
+  const [loadingPhotos, setLoadingPhotos] = useState(false);
+  const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+  const [lightboxPhoto, setLightboxPhoto] = useState<GalleryPhoto | null>(null);
+
+  // Face Search Filter State (Unlocked) & Pre-Donation Face Check State (Locked)
+  const [faceFilterMatches, setFaceFilterMatches] = useState<Array<{ photoId: number; similarityPct: number }> | null>(null);
+  const [faceSheetOpen, setFaceSheetOpen] = useState(false);
+  const [faceBusy, setFaceBusy] = useState(false);
+  const [faceStatus, setFaceStatus] = useState('');
+  const [cameraActive, setCameraActive] = useState(false);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+
+  const [preCheckStage, setPreCheckStage] = useState<'scan' | 'found' | 'not_found'>('scan');
+  const [preCheckResult, setPreCheckResult] = useState<PreCheckResult | null>(null);
+  const [feltPhotographed, setFeltPhotographed] = useState<'yes' | 'unsure' | ''>('');
+  const [confirmAngleLimit, setConfirmAngleLimit] = useState(false);
+  const [confirmManualBrowse, setConfirmManualBrowse] = useState(false);
+  const [skipSheetOpen, setSkipSheetOpen] = useState(false);
+  const [skipConfirmed, setSkipConfirmed] = useState(false);
+
+  // Donation Sheet State
+  const [donateOpen, setDonateOpen] = useState(false);
+  const [donorName, setDonorName] = useState('');
+  const [donorPhone, setDonorPhone] = useState('');
+  const [amountBase, setAmountBase] = useState(10000);
+  const [turnstileToken, setTurnstileToken] = useState('');
+  const [turnstileReset, setTurnstileReset] = useState(0);
+  const [creatingDonation, setCreatingDonation] = useState(false);
+  const [donateError, setDonateError] = useState('');
+  const [activeDonation, setActiveDonation] = useState<GalleryDonationRecord | null>(null);
+  const [qrisDataUrl, setQrisDataUrl] = useState<string | null>(null);
+  const [uploadingProof, setUploadingProof] = useState(false);
+
+  const loadPublicInfo = useCallback(async () => {
+    setLoadingPublic(true);
+    try {
+      const res = await fetch('/api/gallery/public-info');
+      const data = await res.json();
+      if (res.ok && data.success) {
+        setPublicInfo(data);
+        setAmountBase((prev) => Math.max(prev, Number(data.minDonation || 5000)));
+      }
+    } catch {
+      // Non-fatal
+    } finally {
+      setLoadingPublic(false);
+    }
+  }, []);
+
+  const loadPhotos = useCallback(
+    async (tok: string, opts?: { albumId?: number | null; q?: string; ids?: number[] }) => {
+      setLoadingPhotos(true);
+      try {
+        const params = new URLSearchParams();
+        if (opts?.albumId) params.set('albumId', String(opts.albumId));
+        if (opts?.q?.trim()) params.set('q', opts.q.trim());
+        if (opts?.ids && opts.ids.length > 0) params.set('ids', opts.ids.join(','));
+        const res = await fetch(`/api/gallery/photos?${params.toString()}`, {
+          headers: { 'X-Gallery-Token': tok },
+        });
+        const data = await res.json();
+        if (res.ok && data.success) {
+          setPhotos(data.photos || []);
+        } else if (res.status === 401) {
+          setSession(null);
+          setAccessToken('');
+          try {
+            sessionStorage.removeItem(SESSION_TOKEN_KEY);
+          } catch {}
+        }
+      } finally {
+        setLoadingPhotos(false);
+      }
+    },
+    [],
+  );
+
+  const verifySessionToken = useCallback(
+    async (tok: string) => {
+      if (!tok) {
+        setSession(null);
+        return;
+      }
+      setCheckingSession(true);
+      try {
+        const res = await fetch('/api/gallery/session', {
+          headers: { 'X-Gallery-Token': tok },
+        });
+        const data = await res.json();
+        if (res.ok && data.success) {
+          setSession(data);
+          setRemainingSec(Number(data.remainingSec || 0));
+          try {
+            sessionStorage.setItem(SESSION_TOKEN_KEY, tok);
+            const rawPre = sessionStorage.getItem(PRECHECK_MATCHES_KEY);
+            if (rawPre) {
+              const parsedPre = JSON.parse(rawPre);
+              if (Array.isArray(parsedPre) && parsedPre.length > 0) {
+                setFaceFilterMatches(parsedPre);
+                sessionStorage.removeItem(PRECHECK_MATCHES_KEY);
+              }
+            }
+          } catch {}
+          await loadPhotos(tok);
+        } else {
+          setSession(null);
+          setAccessToken('');
+          try {
+            sessionStorage.removeItem(SESSION_TOKEN_KEY);
+          } catch {}
+          if (new URLSearchParams(window.location.search).get('token')) {
+            onNotify(data.error || 'Tautan akses 6 jam sudah kedaluwarsa.', true);
+          }
+        }
+      } catch {
+        setSession(null);
+      } finally {
+        setCheckingSession(false);
+      }
+    },
+    [loadPhotos, onNotify],
+  );
+
+  useEffect(() => {
+    void loadPublicInfo();
+  }, [loadPublicInfo]);
+
+  useEffect(() => {
+    if (accessToken) {
+      void verifySessionToken(accessToken);
+    }
+  }, [accessToken, verifySessionToken]);
+
+  // Countdown tick for active 6-hour session
+  useEffect(() => {
+    if (!session || remainingSec <= 0) return;
+    const timer = window.setInterval(() => {
+      setRemainingSec((prev) => {
+        if (prev <= 1) {
+          setSession(null);
+          setAccessToken('');
+          try {
+            sessionStorage.removeItem(SESSION_TOKEN_KEY);
+          } catch {}
+          onNotify('Masa akses galeri 6 jam telah berakhir.', true);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [session, remainingSec, onNotify]);
+
+  // Poll pending donation status every 3s
+  useEffect(() => {
+    if (!donateOpen || !activeDonation || activeDonation.payment_status === 'PAID') return;
+    const timer = window.setInterval(async () => {
+      try {
+        const res = await fetch(`/api/gallery/donations/${encodeURIComponent(activeDonation.donation_code)}/status`);
+        const data = await res.json();
+        if (res.ok && data.success && data.status === 'PAID' && data.accessToken) {
+          setActiveDonation((prev) => (prev ? { ...prev, payment_status: 'PAID' } : prev));
+          setAccessToken(data.accessToken);
+          const nextUrl = `${window.location.pathname}?token=${data.accessToken}`;
+          window.history.replaceState({}, '', nextUrl);
+          setDonateOpen(false);
+          onNotify('Donasi lunas! Link akses 6 jam sudah dikirim ke WhatsApp dan galeri terbuka.');
+        } else if (res.ok && data.success && data.status === 'REJECTED') {
+          setActiveDonation((prev) => (prev ? { ...prev, payment_status: 'REJECTED' } : prev));
+        }
+      } catch {
+        // Ignore transient network errors during poll
+      }
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [donateOpen, activeDonation, onNotify]);
+
+  // Reload photos when folder or search changes in unlocked mode
+  useEffect(() => {
+    if (!session || !accessToken) return;
+    const matchIds = faceFilterMatches ? faceFilterMatches.map((m) => m.photoId) : undefined;
+    void loadPhotos(accessToken, {
+      albumId: activeAlbumId,
+      q: searchQuery,
+      ids: matchIds,
+    });
+  }, [session, accessToken, activeAlbumId, searchQuery, faceFilterMatches, loadPhotos]);
+
+  const stopCamera = useCallback(() => {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    }
+    setCameraActive(false);
+  }, []);
+
+  useEffect(() => {
+    if (!faceSheetOpen) stopCamera();
+  }, [faceSheetOpen, stopCamera]);
+
+  const startCamera = async () => {
+    setFaceStatus('');
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: false });
+      streamRef.current = stream;
+      setCameraActive(true);
+      window.setTimeout(() => {
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+        }
+      }, 60);
+    } catch {
+      setFaceStatus('Kamera tidak tersedia atau izin ditolak. Silakan unggah foto selfie Anda dari galeri.');
+    }
+  };
+
+  const runFaceSearchOnSource = async (source: HTMLImageElement | HTMLVideoElement) => {
+    setFaceBusy(true);
+    setFaceStatus('Memuat model AI pengenalan wajah & memindai...');
+    try {
+      const descriptor = await extractSingleFaceDescriptor(source);
+      if (!descriptor) {
+        setFaceStatus('Wajah tidak terdeteksi jelas. Gunakan foto close-up menghadap depan agar hasil akurat.');
+        return;
+      }
+
+      if (accessToken && session) {
+        setFaceStatus('Mencocokkan wajah dengan dokumentasi AVERSA 44...');
+        const res = await fetch('/api/gallery/face-search', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Gallery-Token': accessToken,
+          },
+          body: JSON.stringify({ descriptor }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+          throw new Error(data.error || 'Gagal mencocokkan wajah.');
+        }
+        const matches: Array<{ photoId: number; similarityPct: number }> = data.matches || [];
+        if (matches.length === 0) {
+          setFaceStatus('Belum ada foto yang cocok atau foto belum selesai diindeks. Anda tetap dapat membuka semua foto.');
+          setFaceFilterMatches(null);
+        } else {
+          setFaceFilterMatches(matches);
+          setActiveAlbumId(null);
+          setFaceSheetOpen(false);
+          stopCamera();
+          onNotify(`Ditemukan ${matches.length} foto yang cocok dengan wajah Anda.`);
+        }
+      } else {
+        setFaceStatus('Memeriksa ketersediaan foto Anda di arsip SinemaTIK...');
+        const res = await fetch('/api/gallery/public-face-search', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ descriptor }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+          throw new Error(data.error || 'Gagal memeriksa arsip foto.');
+        }
+        const result: PreCheckResult = {
+          matchedCount: Number(data.matchedCount || 0),
+          allPhotoIds: Array.isArray(data.allPhotoIds) ? data.allPhotoIds : [],
+          albums: Array.isArray(data.albums) ? data.albums : [],
+          matches: Array.isArray(data.matches) ? data.matches : [],
+          totalPhotos: Number(data.totalPhotos || 0),
+          indexedPhotos: Number(data.indexedPhotos || 0),
+        };
+        setPreCheckResult(result);
+        stopCamera();
+        setFaceStatus('');
+        if (result.matchedCount > 0) {
+          const compactMatches = result.allPhotoIds.map((id) => {
+            const m = result.matches.find((item) => item.photoId === id);
+            return { photoId: id, similarityPct: m?.similarityPct || 75 };
+          });
+          try {
+            sessionStorage.setItem(PRECHECK_MATCHES_KEY, JSON.stringify(compactMatches));
+          } catch {}
+          setPreCheckStage('found');
+          onNotify(`Ditemukan ${result.matchedCount} foto yang cocok dengan wajah Anda!`);
+        } else {
+          try {
+            sessionStorage.removeItem(PRECHECK_MATCHES_KEY);
+          } catch {}
+          setFeltPhotographed('');
+          setConfirmAngleLimit(false);
+          setConfirmManualBrowse(false);
+          setPreCheckStage('not_found');
+        }
+      }
+    } catch (err: any) {
+      setFaceStatus(err?.message || 'Gagal menjalankan pengenalan wajah.');
+    } finally {
+      setFaceBusy(false);
+    }
+  };
+
+  const handleFaceFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        void runFaceSearchOnSource(img);
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleCaptureCamera = () => {
+    if (!videoRef.current) return;
+    void runFaceSearchOnSource(videoRef.current);
+  };
+
+  const handleCreateDonation = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setDonateError('');
+    setCreatingDonation(true);
+    try {
+      const res = await fetch('/api/gallery/donations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          donorName,
+          donorPhone,
+          amountBase,
+          turnstileToken,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        setTurnstileReset((n) => n + 1);
+        throw new Error(data.error || 'Gagal membuat tagihan donasi QRIS.');
+      }
+      setActiveDonation(data.donation);
+      setQrisDataUrl(data.qrisDataUrl || null);
+    } catch (err: any) {
+      setDonateError(err?.message || 'Terjadi kesalahan saat membuat QRIS.');
+    } finally {
+      setCreatingDonation(false);
+    }
+  };
+
+  const handleUploadProof = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !activeDonation) return;
+    setUploadingProof(true);
+    try {
+      const form = new FormData();
+      form.append('proofFile', file);
+      const res = await fetch(`/api/gallery/donations/${encodeURIComponent(activeDonation.donation_code)}/upload-proof`, {
+        method: 'POST',
+        body: form,
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Gagal mengunggah bukti transfer.');
+      }
+      setActiveDonation((prev) => (prev ? { ...prev, payment_proof_url: data.paymentProofUrl, payment_status: 'PENDING' } : prev));
+      onNotify('Bukti donasi terkirim! Tim SinemaTIK segera memverifikasi dan mengirim link 6 jam ke WhatsApp Anda.');
+    } catch (err: any) {
+      onNotify(err?.message || 'Gagal mengunggah bukti transfer.', true);
+    } finally {
+      setUploadingProof(false);
+    }
+  };
+
+  const handleDownloadPhoto = async (photo: GalleryPhoto) => {
+    if (!accessToken) return;
+    try {
+      const res = await fetch(`/api/gallery/photos/${photo.id}/download`, {
+        headers: { 'X-Gallery-Token': accessToken },
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success || !data.url) {
+        throw new Error(data.error || 'Gagal menyiapkan unduhan foto.');
+      }
+      const a = document.createElement('a');
+      a.href = data.url;
+      a.download = data.filename || photo.filename;
+      a.rel = 'noopener noreferrer';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    } catch (err: any) {
+      onNotify(err?.message || 'Gagal mengunduh foto.', true);
+    }
+  };
+
+  const handleDownloadSelected = async () => {
+    const targets = photos.filter((p) => selectedIds.has(p.id));
+    if (!targets.length) return;
+    onNotify(`Menyiapkan unduhan ${targets.length} foto HD...`);
+    for (const p of targets) {
+      await handleDownloadPhoto(p);
+      await new Promise((r) => setTimeout(r, 350));
+    }
+    setSelectedIds(new Set());
+  };
+
+  const similarityById = useMemo(() => {
+    const map = new Map<number, number>();
+    if (faceFilterMatches) {
+      for (const m of faceFilterMatches) map.set(m.photoId, m.similarityPct);
+    }
+    return map;
+  }, [faceFilterMatches]);
+
+  const activeAlbum: GalleryAlbum | null = useMemo(() => {
+    if (!activeAlbumId || !session) return null;
+    return session.albums.find((a) => a.id === activeAlbumId) || null;
+  }, [activeAlbumId, session]);
+
+  const minDonation = publicInfo?.minDonation || 5000;
+  const quickNominals = useMemo(() => {
+    const base = [5000, 10000, 20000, 50000].filter((v) => v >= minDonation);
+    return base.length ? base : [minDonation, minDonation * 2, minDonation * 4, minDonation * 10];
+  }, [minDonation]);
+
+  if (checkingSession && !session) {
+    return (
+      <section className="max-w-6xl mx-auto px-4 sm:px-6 py-16 text-center space-y-3">
+        <div className="inline-flex h-12 w-12 items-center justify-center rounded-2xl border border-[#F5C538]/40 bg-[#250428] text-[#F5C538]">
+          <RefreshCw className="w-6 h-6 animate-spin" />
+        </div>
+        <h2 className="font-theatrical text-xl font-extrabold text-[#FDF39D]">Memverifikasi Tautan Galeri 6 Jam...</h2>
+        <p className="text-sm text-[#FFF5D6]/80">Menyiapkan folder dokumentasi resmi AVERSA 44 x SinemaTIK.</p>
+      </section>
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // UNLOCKED GOOGLE DRIVE STYLE EXPLORER
+  // ---------------------------------------------------------------------------
+  if (session) {
+    return (
+      <section className="max-w-6xl mx-auto px-4 sm:px-6 py-8 space-y-5">
+        {/* Session Status & Drive Toolbar */}
+        <div className="rounded-3xl border border-[#F5C538]/40 bg-gradient-to-br from-[#250428] via-[#1A021D] to-[#140117] p-4 sm:p-6 shadow-2xl space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="inline-flex items-center gap-2 rounded-full border border-[#A0D9CA]/45 bg-[#18021B] px-3 py-1 text-[11px] font-bold text-[#A0D9CA]">
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>Akses Aktif • {session.donorName}</span>
+              </div>
+              <h1 className="font-theatrical text-2xl sm:text-3xl font-extrabold text-[#F7D160] mt-2">
+                Galeri Dokumentasi AVERSA 44 x SinemaTIK
+              </h1>
+            </div>
+
+            <div className="flex items-center gap-2.5 rounded-2xl border border-[#F5C538]/45 bg-[#310603] px-4 py-2.5">
+              <Clock className="w-4 h-4 text-[#F5C538] shrink-0" />
+              <div>
+                <div className="text-[10px] uppercase tracking-wider text-[#FDF39D]/80 font-bold">Sisa Waktu Akses</div>
+                <div className="font-mono text-base font-extrabold text-[#F5C538]">{formatCountdown(remainingSec)}</div>
+              </div>
+            </div>
+          </div>
+
+          {/* Drive Search + AI Face Filter + Grid/List Controls */}
+          <div className="flex flex-col md:flex-row gap-2.5 pt-2 border-t border-[#F5C538]/20">
+            <div className="relative flex-1">
+              <Search className="w-4 h-4 text-[#F5C538]/75 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Cari nama file foto atau momen di Drive..."
+                aria-label="Cari foto"
+                className="w-full min-h-[44px] pl-10 pr-4 rounded-xl bg-[#140117] border border-[#F5C538]/35 text-sm text-[#FFF5D6] placeholder:text-[#FFF5D6]/50 focus:outline-none focus:border-[#F5C538]"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setFaceSheetOpen(true)}
+                className="min-h-[44px] px-4 rounded-xl bg-gradient-to-r from-[#E09D17] to-[#F5C538] text-[#310603] text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 shadow-lg hover:brightness-105"
+              >
+                <Sparkles className="w-4 h-4" />
+                <span>Cari Foto Wajahku</span>
+              </button>
+
+              {(faceFilterMatches || activeAlbumId || searchQuery) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFaceFilterMatches(null);
+                    setActiveAlbumId(null);
+                    setSearchQuery('');
+                  }}
+                  className="min-h-[44px] px-3.5 rounded-xl border border-[#A0D9CA]/60 bg-[#18021B] text-[#A0D9CA] text-xs sm:text-sm font-bold hover:bg-[#26042A]"
+                >
+                  Tampilkan Semua Foto
+                </button>
+              )}
+
+              <div className="inline-flex rounded-xl border border-[#F5C538]/35 bg-[#140117] p-1">
+                <button
+                  type="button"
+                  onClick={() => setViewMode('grid')}
+                  aria-label="Tampilan Grid"
+                  className={`min-h-[44px] min-w-[44px] px-2.5 rounded-lg flex items-center justify-center transition-colors ${
+                    viewMode === 'grid' ? 'bg-[#F5C538] text-[#310603]' : 'text-[#FFF5D6]/75 hover:text-[#FDF39D]'
+                  }`}
+                >
+                  <Grid className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('list')}
+                  aria-label="Tampilan List"
+                  className={`min-h-[44px] min-w-[44px] px-2.5 rounded-lg flex items-center justify-center transition-colors ${
+                    viewMode === 'list' ? 'bg-[#F5C538] text-[#310603]' : 'text-[#FFF5D6]/75 hover:text-[#FDF39D]'
+                  }`}
+                >
+                  <LayoutList className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Breadcrumb Bar (Google Drive Navigation) */}
+          <nav aria-label="Breadcrumb Galeri" className="flex flex-wrap items-center gap-2 text-xs sm:text-sm">
+            <button
+              type="button"
+              onClick={() => {
+                setActiveAlbumId(null);
+                setFaceFilterMatches(null);
+              }}
+              className={`inline-flex items-center gap-1.5 font-bold hover:text-[#F5C538] ${
+                !activeAlbum && !faceFilterMatches ? 'text-[#F5C538]' : 'text-[#FFF5D6]/80'
+              }`}
+            >
+              <FolderOpen className="w-4 h-4" />
+              <span>Drive Galeri AVERSA 44</span>
+            </button>
+            {activeAlbum && (
+              <>
+                <span className="text-[#F5C538]/60">/</span>
+                <span className="font-extrabold text-[#FDF39D]">{activeAlbum.name}</span>
+              </>
+            )}
+            {faceFilterMatches && (
+              <>
+                <span className="text-[#F5C538]/60">/</span>
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#310603] border border-[#F5C538]/50 px-2.5 py-0.5 text-xs font-bold text-[#F5C538]">
+                  Filter Wajah ({faceFilterMatches.length} foto)
+                </span>
+              </>
+            )}
+          </nav>
+        </div>
+
+        {/* Folder Grid (when at root and not filtering by face/search) */}
+        {!activeAlbum && !faceFilterMatches && !searchQuery && session.albums.length > 0 && (
+          <div className="space-y-2.5">
+            <div className="text-xs font-extrabold uppercase tracking-wider text-[#F5C538]">Folder Album</div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              {session.albums.map((alb) => (
+                <button
+                  key={alb.id}
+                  type="button"
+                  onClick={() => setActiveAlbumId(alb.id)}
+                  className="group min-h-[68px] rounded-2xl border border-[#F5C538]/30 bg-[#18021B] hover:bg-[#26042A] hover:border-[#F5C538] p-3.5 text-left flex items-center gap-3 transition-all"
+                >
+                  <div className="h-11 w-11 rounded-xl bg-[#310603] border border-[#F5C538]/40 flex items-center justify-center text-[#F5C538] shrink-0">
+                    <Folder className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-extrabold text-[#FDF39D] truncate">{alb.name}</div>
+                    <div className="text-xs text-[#A0D9CA] font-semibold">{alb.photoCount} foto HD</div>
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Photos Grid or List */}
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-xs font-extrabold uppercase tracking-wider text-[#A0D9CA]">
+              {loadingPhotos ? 'Memuat foto...' : `Daftar Foto (${photos.length})`}
+            </div>
+            {selectedIds.size > 0 && (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleDownloadSelected()}
+                  className="min-h-[40px] px-3.5 rounded-xl bg-[#F5C538] text-[#310603] text-xs font-extrabold inline-flex items-center gap-1.5"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Unduh {selectedIds.size} Terpilih</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedIds(new Set())}
+                  className="min-h-[40px] px-3 rounded-xl border border-[#F5C538]/35 text-xs font-bold text-[#FFF5D6]"
+                >
+                  Batal
+                </button>
+              </div>
+            )}
+          </div>
+
+          {!loadingPhotos && photos.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-[#F5C538]/35 bg-[#18021B] p-10 text-center space-y-3">
+              <ImageIcon className="w-10 h-10 text-[#F5C538]/60 mx-auto" />
+              <div className="text-base font-extrabold text-[#FDF39D]">Belum ada foto yang ditampilkan</div>
+              <p className="text-xs text-[#FFF5D6]/75 max-w-md mx-auto">
+                Coba tampilkan semua foto atau periksa folder album lainnya di atas.
+              </p>
+              {(faceFilterMatches || activeAlbumId || searchQuery) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFaceFilterMatches(null);
+                    setActiveAlbumId(null);
+                    setSearchQuery('');
+                  }}
+                  className="min-h-[44px] px-4 rounded-xl bg-[#F5C538] text-[#310603] text-xs font-extrabold"
+                >
+                  Tampilkan Semua Foto
+                </button>
+              )}
+            </div>
+          ) : viewMode === 'grid' ? (
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3.5">
+              {photos.map((photo) => {
+                const isSelected = selectedIds.has(photo.id);
+                const matchPct = similarityById.get(photo.id);
+                return (
+                  <div
+                    key={photo.id}
+                    className={`group relative rounded-2xl overflow-hidden border transition-all bg-[#18021B] ${
+                      isSelected ? 'border-[#F5C538] ring-2 ring-[#F5C538]/60' : 'border-[#F5C538]/25 hover:border-[#F5C538]/75'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setLightboxPhoto(photo)}
+                      className="block w-full aspect-[4/3] bg-[#140117] overflow-hidden"
+                    >
+                      <img
+                        src={photo.previewUrl}
+                        alt={photo.filename}
+                        loading="lazy"
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                      />
+                    </button>
+                    {matchPct !== undefined && (
+                      <span className="absolute top-2 right-2 rounded-full bg-[#310603]/95 border border-[#F5C538] px-2 py-0.5 text-[10px] font-extrabold text-[#F5C538]">
+                        Cocok {matchPct}%
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      aria-label={`Pilih ${photo.filename}`}
+                      onClick={() =>
+                        setSelectedIds((prev) => {
+                          const next = new Set(prev);
+                          if (next.has(photo.id)) next.delete(photo.id);
+                          else next.add(photo.id);
+                          return next;
+                        })
+                      }
+                      className={`absolute top-2 left-2 h-8 w-8 rounded-lg border flex items-center justify-center transition-colors ${
+                        isSelected
+                          ? 'bg-[#F5C538] border-[#F5C538] text-[#310603]'
+                          : 'bg-[#140117]/80 border-[#FFF5D6]/40 text-transparent hover:border-[#F5C538]'
+                      }`}
+                    >
+                      <Check className="w-4 h-4" />
+                    </button>
+                    <div className="p-2.5 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-[#FFF5D6] truncate">{photo.filename}</div>
+                        <div className="text-[10px] text-[#A0D9CA] truncate">
+                          {photo.album_name || 'Galeri'} • {formatFileSize(photo.size_bytes)}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleDownloadPhoto(photo)}
+                        aria-label={`Unduh ${photo.filename}`}
+                        className="min-h-[36px] min-w-[36px] rounded-lg bg-[#250428] border border-[#F5C538]/35 text-[#F5C538] flex items-center justify-center hover:bg-[#310603] shrink-0"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="rounded-2xl border border-[#F5C538]/30 bg-[#18021B] overflow-x-auto">
+              <table className="w-full text-left text-xs sm:text-sm">
+                <thead>
+                  <tr className="border-b border-[#F5C538]/20 text-[#F5C538]">
+                    <th className="p-3 w-10">Pilih</th>
+                    <th className="p-3">Nama File</th>
+                    <th className="p-3">Album</th>
+                    <th className="p-3">Ukuran</th>
+                    <th className="p-3 text-right">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#F5C538]/15">
+                  {photos.map((photo) => {
+                    const isSelected = selectedIds.has(photo.id);
+                    return (
+                      <tr key={photo.id} className="hover:bg-[#26042A]/70">
+                        <td className="p-3">
+                          <input
+                            type="checkbox"
+                            checked={isSelected}
+                            onChange={() =>
+                              setSelectedIds((prev) => {
+                                const next = new Set(prev);
+                                if (next.has(photo.id)) next.delete(photo.id);
+                                else next.add(photo.id);
+                                return next;
+                              })
+                            }
+                            aria-label={`Pilih ${photo.filename}`}
+                            className="h-4 w-4 accent-[#F5C538]"
+                          />
+                        </td>
+                        <td className="p-3">
+                          <button
+                            type="button"
+                            onClick={() => setLightboxPhoto(photo)}
+                            className="flex items-center gap-2.5 text-left font-bold text-[#FDF39D] hover:underline"
+                          >
+                            <img src={photo.previewUrl} alt="" className="h-9 w-12 rounded object-cover border border-[#F5C538]/25 shrink-0" />
+                            <span className="truncate max-w-[220px]">{photo.filename}</span>
+                          </button>
+                        </td>
+                        <td className="p-3 text-[#A0D9CA]">{photo.album_name || '-'}</td>
+                        <td className="p-3 text-[#FFF5D6]/80">{formatFileSize(photo.size_bytes)}</td>
+                        <td className="p-3 text-right">
+                          <button
+                            type="button"
+                            onClick={() => void handleDownloadPhoto(photo)}
+                            className="min-h-[36px] px-3 rounded-lg bg-[#310603] border border-[#F5C538]/40 text-xs font-bold text-[#F5C538] inline-flex items-center gap-1.5"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            <span>Unduh</span>
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+
+        {/* Lightbox Sheet */}
+        <ResponsiveSheet
+          open={Boolean(lightboxPhoto)}
+          onClose={() => setLightboxPhoto(null)}
+          title={lightboxPhoto?.filename || 'Pratinjau Foto HD'}
+          subtitle={lightboxPhoto ? `${lightboxPhoto.album_name || 'Galeri AVERSA 44'} • ${formatFileSize(lightboxPhoto.size_bytes)}` : ''}
+        >
+          {lightboxPhoto && (
+            <div className="space-y-4">
+              <div className="rounded-2xl overflow-hidden border border-[#F5C538]/40 bg-[#140117] flex justify-center">
+                <img
+                  src={lightboxPhoto.previewUrl}
+                  alt={lightboxPhoto.filename}
+                  className="max-h-[65dvh] w-auto object-contain"
+                />
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleDownloadPhoto(lightboxPhoto)}
+                  className="min-h-[44px] flex-1 px-4 rounded-xl bg-gradient-to-r from-[#E09D17] to-[#F5C538] text-[#310603] text-sm font-extrabold inline-flex items-center justify-center gap-2"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>Unduh Resolusi Penuh (HD)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLightboxPhoto(null)}
+                  className="min-h-[44px] px-4 rounded-xl border border-[#F5C538]/40 text-sm font-bold text-[#FFF5D6]"
+                >
+                  Tutup
+                </button>
+              </div>
+            </div>
+          )}
+        </ResponsiveSheet>
+
+        {/* Face Search ResponsiveSheet */}
+        <ResponsiveSheet
+          open={faceSheetOpen}
+          onClose={() => setFaceSheetOpen(false)}
+          title="Cari Foto Berdasarkan Wajah"
+          subtitle="Unggah selfie atau gunakan kamera untuk menyaring foto yang menampilkan wajah Anda."
+        >
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="min-h-[52px] px-4 py-3 rounded-2xl border border-[#F5C538]/50 bg-[#18021B] hover:bg-[#310603] text-sm font-extrabold text-[#FDF39D] flex items-center justify-center gap-2 cursor-pointer">
+                <Upload className="w-4 h-4 text-[#F5C538]" />
+                <span>Unggah Foto Selfie</span>
+                <input type="file" accept="image/png,image/jpeg,image/webp" onChange={handleFaceFileUpload} className="sr-only" />
+              </label>
+
+              <button
+                type="button"
+                onClick={() => (cameraActive ? stopCamera() : void startCamera())}
+                className="min-h-[52px] px-4 py-3 rounded-2xl border border-[#A0D9CA]/55 bg-[#18021B] hover:bg-[#26042A] text-sm font-extrabold text-[#A0D9CA] flex items-center justify-center gap-2"
+              >
+                <Camera className="w-4 h-4" />
+                <span>{cameraActive ? 'Matikan Kamera' : 'Buka Kamera Selfie'}</span>
+              </button>
+            </div>
+
+            {cameraActive && (
+              <div className="space-y-3 rounded-2xl border border-[#F5C538]/40 bg-[#140117] p-3">
+                <video ref={videoRef} autoPlay playsInline muted className="w-full max-h-64 rounded-xl object-cover bg-[#0D010F]" />
+                <button
+                  type="button"
+                  disabled={faceBusy}
+                  onClick={handleCaptureCamera}
+                  className="w-full min-h-[44px] rounded-xl bg-[#F5C538] text-[#310603] text-sm font-extrabold disabled:opacity-50"
+                >
+                  {faceBusy ? 'Memindai Wajah...' : 'Pindai Wajah dari Kamera'}
+                </button>
+              </div>
+            )}
+
+            {faceStatus && (
+              <div className="rounded-xl border border-[#F5C538]/35 bg-[#18021B] p-3.5 text-xs sm:text-sm text-[#FDF39D]">
+                {faceStatus}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#F5C538]/20">
+              <span className="text-xs text-[#FFF5D6]/75">
+                {session.indexedPhotos}/{session.totalPhotos} foto telah terindeks wajahnya.
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setFaceFilterMatches(null);
+                  setFaceSheetOpen(false);
+                }}
+                className="min-h-[44px] px-3.5 rounded-xl border border-[#A0D9CA]/50 text-xs font-bold text-[#A0D9CA]"
+              >
+                Tampilkan Semua Foto
+              </button>
+            </div>
+          </div>
+        </ResponsiveSheet>
+      </section>
+    );
+  }
+
+  const openDonationSheet = () => {
+    setActiveDonation(null);
+    setQrisDataUrl(null);
+    setDonateError('');
+    setDonateOpen(true);
+  };
+
+  // ---------------------------------------------------------------------------
+  // LOCKED GATEWAY VIEW (STEP 1: FACE CHECK -> STEP 2: RESULT/CONFIRM -> STEP 3: QRIS)
+  // ---------------------------------------------------------------------------
+  return (
+    <section className="max-w-6xl mx-auto px-4 sm:px-6 py-10 space-y-8">
+      {/* Hero Banner with 3-Step Indicator */}
+      <div className="relative overflow-hidden rounded-3xl border border-[#F5C538]/40 bg-gradient-to-br from-[#250428] via-[#1A021D] to-[#140117] p-6 sm:p-10 shadow-2xl">
+        <div className="max-w-3xl space-y-4">
+          <div className="inline-flex items-center gap-2 rounded-full border border-[#F5C538]/45 bg-[#310603] px-3.5 py-1.5 text-xs font-extrabold text-[#F5C538]">
+            <Heart className="w-3.5 h-3.5" />
+            <span>Galeri Dokumentasi Resmi AVERSA 44 x SinemaTIK</span>
+          </div>
+          <h1 className="font-theatrical text-3xl sm:text-4xl lg:text-5xl font-extrabold text-[#F7D160] leading-tight">
+            {publicInfo?.headline || 'Galeri Dokumentasi Resmi AVERSA 44'}
+          </h1>
+          <p className="text-sm sm:text-base text-[#FFF5D6]/90 leading-relaxed">
+            Pastikan foto Anda tersedia di arsip sebelum berdonasi. Pindai wajah Anda terlebih dahulu, lalu buka akses penuh dan unduhan HD selama {publicInfo?.accessHours || 6} jam melalui WhatsApp.
+          </p>
+
+          {/* 3-Step Progress Strip */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2">
+            {[
+              { num: '1', label: 'Cek Wajah Anda', active: preCheckStage === 'scan' },
+              { num: '2', label: 'Konfirmasi Hasil', active: preCheckStage === 'found' || preCheckStage === 'not_found' },
+              { num: '3', label: 'Donasi QRIS & Buka 6 Jam', active: donateOpen },
+            ].map((st) => (
+              <div
+                key={st.num}
+                className={`rounded-xl border px-3.5 py-2.5 flex items-center gap-2.5 text-xs font-extrabold ${
+                  st.active
+                    ? 'border-[#F5C538] bg-[#310603] text-[#FDF39D]'
+                    : 'border-[#F5C538]/25 bg-[#18021B]/80 text-[#FFF5D6]/75'
+                }`}
+              >
+                <span className="h-6 w-6 rounded-full bg-[#F5C538] text-[#310603] flex items-center justify-center text-[11px] font-black shrink-0">
+                  {st.num}
+                </span>
+                <span>{st.label}</span>
+              </div>
+            ))}
+          </div>
+
+          <div className="inline-flex items-center gap-2 rounded-2xl border border-[#A0D9CA]/40 bg-[#18021B] px-4 py-2.5 text-xs sm:text-sm font-bold text-[#A0D9CA]">
+            <ImageIcon className="w-4 h-4" />
+            <span>
+              {loadingPublic
+                ? 'Memuat arsip...'
+                : `${publicInfo?.albums.length || 0} Album • ${publicInfo?.totalPhotos || 0} Foto HD (${publicInfo?.indexedPhotos || 0} terindeks wajah)`}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* STAGE 1: FACE CHECK FIRST */}
+      {preCheckStage === 'scan' && (
+        <div className="rounded-3xl border border-[#F5C538]/40 bg-[#250428] p-6 sm:p-8 space-y-5 shadow-xl">
+          <div className="space-y-1.5">
+            <div className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-[#F5C538]">
+              <Sparkles className="w-4 h-4" />
+              <span>Langkah 1 • Verifikasi Ketersediaan Foto</span>
+            </div>
+            <h2 className="font-theatrical text-xl sm:text-2xl font-extrabold text-[#FDF39D]">
+              Pastikan Foto Anda Ada di Arsip Sebelum Berdonasi
+            </h2>
+            <p className="text-xs sm:text-sm text-[#FFF5D6]/85 max-w-2xl">
+              Unggah 1 foto selfie yang jelas atau gunakan kamera langsung. Pemindaian wajah berjalan aman di perangkat Anda dan foto selfie tidak disimpan ke server.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-2xl">
+            <label className="min-h-[52px] px-5 py-3 rounded-2xl bg-gradient-to-r from-[#E09D17] via-[#F5C538] to-[#F7D160] text-[#310603] text-sm font-extrabold flex items-center justify-center gap-2 cursor-pointer shadow-lg hover:brightness-105">
+              <Upload className="w-4 h-4" />
+              <span>{faceBusy ? 'Memindai...' : 'Unggah Foto Selfie'}</span>
+              <input
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                disabled={faceBusy}
+                onChange={handleFaceFileUpload}
+                className="sr-only"
+              />
+            </label>
+
+            <button
+              type="button"
+              disabled={faceBusy}
+              onClick={() => (cameraActive ? stopCamera() : void startCamera())}
+              className="min-h-[52px] px-5 py-3 rounded-2xl border border-[#A0D9CA]/60 bg-[#18021B] hover:bg-[#310603] text-sm font-extrabold text-[#A0D9CA] flex items-center justify-center gap-2 disabled:opacity-50"
+            >
+              <Camera className="w-4 h-4" />
+              <span>{cameraActive ? 'Matikan Kamera' : 'Buka Kamera Selfie'}</span>
+            </button>
+          </div>
+
+          {cameraActive && (
+            <div className="max-w-md space-y-3 rounded-2xl border border-[#F5C538]/40 bg-[#140117] p-4">
+              <video ref={videoRef} autoPlay playsInline muted className="w-full max-h-64 rounded-xl object-cover bg-[#0D010F]" />
+              <button
+                type="button"
+                disabled={faceBusy}
+                onClick={handleCaptureCamera}
+                className="w-full min-h-[44px] rounded-xl bg-[#F5C538] text-[#310603] text-sm font-extrabold disabled:opacity-50"
+              >
+                {faceBusy ? 'Memindai Wajah...' : 'Pindai Wajah dari Kamera'}
+              </button>
+            </div>
+          )}
+
+          {faceStatus && (
+            <div role="status" className="rounded-xl border border-[#F5C538]/40 bg-[#18021B] p-3.5 text-xs sm:text-sm font-semibold text-[#FDF39D] max-w-2xl">
+              {faceStatus}
+            </div>
+          )}
+
+          <div className="pt-2 border-t border-[#F5C538]/20 flex flex-wrap items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                setSkipConfirmed(false);
+                setSkipSheetOpen(true);
+              }}
+              className="min-h-[44px] text-xs sm:text-sm font-bold text-[#A0D9CA] underline hover:text-[#FDF39D] text-left"
+            >
+              Saya hanya mencari dokumentasi umum (tanpa pindai wajah) →
+            </button>
+            <span className="text-xs text-[#FFF5D6]/70">
+              Minimal donasi {formatRupiah(minDonation)} • Akses {publicInfo?.accessHours || 6} jam
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* STAGE 2A: PHOTOS FOUND -> BLURRED TEASER + DONATION CTA */}
+      {preCheckStage === 'found' && preCheckResult && (
+        <div className="rounded-3xl border border-[#F5C538] bg-gradient-to-br from-[#250428] to-[#18021B] p-6 sm:p-8 space-y-5 shadow-2xl">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="space-y-1.5">
+              <div className="inline-flex items-center gap-1.5 rounded-full bg-[#310603] border border-[#F5C538] px-3 py-1 text-xs font-extrabold text-[#F5C538]">
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>Wajah Terdeteksi di Arsip SinemaTIK</span>
+              </div>
+              <h2 className="font-theatrical text-2xl sm:text-3xl font-extrabold text-[#F7D160]">
+                Ditemukan {preCheckResult.matchedCount} Foto Anda!
+              </h2>
+              <p className="text-xs sm:text-sm text-[#FFF5D6]/85">
+                Pratinjau di bawah sengaja disamarkan hingga donasi terverifikasi. Setelah lunas, seluruh foto HD dan semua album terbuka selama {publicInfo?.accessHours || 6} jam.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setPreCheckStage('scan');
+                setFaceStatus('');
+              }}
+              className="min-h-[44px] px-4 rounded-xl border border-[#F5C538]/40 text-xs font-bold text-[#FDF39D] hover:bg-[#310603]"
+            >
+              Pindai Ulang Foto Lain
+            </button>
+          </div>
+
+          {preCheckResult.albums.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              {preCheckResult.albums.map((alb) => (
+                <span
+                  key={alb.albumId}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#A0D9CA]/45 bg-[#140117] px-3 py-1.5 text-xs font-bold text-[#A0D9CA]"
+                >
+                  <Folder className="w-3.5 h-3.5" />
+                  <span>{alb.albumName} • {alb.count} foto</span>
+                </span>
+              ))}
+            </div>
+          )}
+
+          {preCheckResult.matches.length > 0 && (
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3">
+              {preCheckResult.matches.map((m) => (
+                <div
+                  key={m.photoId}
+                  className="relative aspect-[4/3] rounded-2xl overflow-hidden border border-[#F5C538]/40 bg-[#140117]"
+                >
+                  {m.teaserUrl ? (
+                    <img
+                      src={m.teaserUrl}
+                      alt="Pratinjau foto terkunci"
+                      className="w-full h-full object-cover blur-md scale-110 pointer-events-none select-none opacity-80"
+                    />
+                  ) : (
+                    <div className="w-full h-full bg-[#250428]" />
+                  )}
+                  <div className="absolute inset-0 bg-[#140117]/40 flex flex-col items-center justify-center gap-1 p-2 text-center">
+                    <Lock className="w-5 h-5 text-[#F5C538]" />
+                    <span className="rounded-full bg-[#310603]/90 border border-[#F5C538]/50 px-2 py-0.5 text-[10px] font-extrabold text-[#FDF39D]">
+                      Cocok {m.similarityPct}%
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="pt-2 flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={openDonationSheet}
+              className="min-h-[48px] px-6 py-3 rounded-2xl bg-gradient-to-r from-[#E09D17] via-[#F5C538] to-[#F7D160] text-[#310603] text-sm sm:text-base font-extrabold shadow-[0_12px_30px_rgba(245,197,56,0.3)] hover:brightness-105 inline-flex items-center gap-2"
+            >
+              <Lock className="w-4 h-4" />
+              <span>
+                Donasi QRIS &amp; Buka {preCheckResult.matchedCount} Foto HD + Semua Album ({publicInfo?.accessHours || 6} Jam)
+              </span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* STAGE 2B: 0 RESULTS -> OFFICIAL ANTI-DISAPPOINTMENT CONFIRMATION */}
+      {preCheckStage === 'not_found' && preCheckResult && (
+        <div className="rounded-3xl border border-[#F5B8CB]/50 bg-[#250428] p-6 sm:p-8 space-y-5 shadow-xl">
+          <div className="space-y-2">
+            <div className="inline-flex items-center gap-1.5 rounded-full bg-[#310603] border border-[#F5B8CB]/50 px-3 py-1 text-xs font-extrabold text-[#F5B8CB]">
+              <span>Foto Wajah Anda Belum Ditemukan</span>
+            </div>
+            <h2 className="font-theatrical text-xl sm:text-2xl font-extrabold text-[#FDF39D]">
+              Konfirmasi Sebelum Melanjutkan Donasi
+            </h2>
+            <p className="text-xs sm:text-sm text-[#FFF5D6]/85 leading-relaxed max-w-3xl">
+              Sistem pemindaian wajah belum menemukan foto yang cocok di antara {preCheckResult.indexedPhotos} dari {preCheckResult.totalPhotos} foto yang telah diindeks. Agar Anda tidak kecewa, mohon konfirmasi hal berikut terlebih dahulu.
+            </p>
+          </div>
+
+          {/* Question 1 */}
+          <div className="rounded-2xl border border-[#F5C538]/30 bg-[#18021B] p-4 space-y-3">
+            <div className="text-sm font-extrabold text-[#F7D160]">
+              1. Apakah Anda merasa sempat diabadikan oleh Tim Dokumentasi SinemaTIK pada rangkaian acara AVERSA 44?
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => setFeltPhotographed('yes')}
+                className={`min-h-[44px] px-4 py-2.5 rounded-xl border text-xs sm:text-sm font-bold text-left transition-colors ${
+                  feltPhotographed === 'yes'
+                    ? 'bg-[#F5C538] border-[#F5C538] text-[#310603]'
+                    : 'bg-[#140117] border-[#F5C538]/30 text-[#FFF5D6]'
+                }`}
+              >
+                Ya, saya merasa sempat difoto
+              </button>
+              <button
+                type="button"
+                onClick={() => setFeltPhotographed('unsure')}
+                className={`min-h-[44px] px-4 py-2.5 rounded-xl border text-xs sm:text-sm font-bold text-left transition-colors ${
+                  feltPhotographed === 'unsure'
+                    ? 'bg-[#F5C538] border-[#F5C538] text-[#310603]'
+                    : 'bg-[#140117] border-[#F5C538]/30 text-[#FFF5D6]'
+                }`}
+              >
+                Belum yakin / ingin melihat suasana acara
+              </button>
+            </div>
+          </div>
+
+          {/* 2 Mandatory Confirmation Checkboxes */}
+          <div className="rounded-2xl border border-[#F5C538]/30 bg-[#18021B] p-4 space-y-3">
+            <div className="text-xs font-extrabold uppercase tracking-wider text-[#A0D9CA]">
+              2. Konfirmasi Pemahaman (Wajib Dicentang Jika Tetap Lanjut Donasi)
+            </div>
+            <label className="flex items-start gap-3 min-h-[44px] cursor-pointer text-xs sm:text-sm text-[#FFF5D6]/90">
+              <input
+                type="checkbox"
+                checked={confirmAngleLimit}
+                onChange={(e) => setConfirmAngleLimit(e.target.checked)}
+                className="mt-1 h-5 w-5 accent-[#F5C538] shrink-0"
+              />
+              <span>
+                Saya memahami bahwa pemindaian wajah otomatis dapat tidak mendeteksi foto apabila wajah tertutup, menghadap samping, berjarak jauh, atau dalam pencahayaan panggung.
+              </span>
+            </label>
+            <label className="flex items-start gap-3 min-h-[44px] cursor-pointer text-xs sm:text-sm text-[#FFF5D6]/90">
+              <input
+                type="checkbox"
+                checked={confirmManualBrowse}
+                onChange={(e) => setConfirmManualBrowse(e.target.checked)}
+                className="mt-1 h-5 w-5 accent-[#F5C538] shrink-0"
+              />
+              <span>
+                Saya bersedia tetap berdonasi untuk membuka akses penelusuran manual seluruh folder dokumentasi selama {publicInfo?.accessHours || 6} jam, dan memahami donasi bersifat sukarela untuk operasional dokumentasi SinemaTIK.
+              </span>
+            </label>
+          </div>
+
+          {/* 3 Action Buttons */}
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                setPreCheckStage('scan');
+                setFaceStatus('');
+              }}
+              className="min-h-[44px] px-4 rounded-xl bg-[#310603] border border-[#F5C538] text-xs sm:text-sm font-extrabold text-[#FDF39D]"
+            >
+              Pindai Ulang dengan Foto Lebih Jelas
+            </button>
+
+            <button
+              type="button"
+              disabled={!feltPhotographed || !confirmAngleLimit || !confirmManualBrowse}
+              onClick={openDonationSheet}
+              className="min-h-[44px] px-5 rounded-xl bg-gradient-to-r from-[#E09D17] to-[#F5C538] text-[#310603] text-xs sm:text-sm font-extrabold disabled:opacity-40"
+            >
+              Tetap Lanjut Donasi &amp; Telusuri Semua Folder
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setPreCheckStage('scan');
+                setPreCheckResult(null);
+                setFaceStatus('');
+              }}
+              className="min-h-[44px] px-4 rounded-xl border border-[#F5C538]/35 text-xs sm:text-sm font-bold text-[#FFF5D6]/85"
+            >
+              Cek Lagi Nanti
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Teaser Album Grid */}
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="font-theatrical text-xl font-extrabold text-[#FDF39D]">Arsip Folder Dokumentasi</h2>
+          <span className="text-xs font-semibold text-[#A0D9CA]">
+            Minimal donasi {formatRupiah(minDonation)} • Tautan berlaku {publicInfo?.accessHours || 6} jam
+          </span>
+        </div>
+
+        {publicInfo && publicInfo.albums.length > 0 ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {publicInfo.albums.map((alb) => (
+              <div
+                key={alb.id}
+                className="rounded-2xl border border-[#F5C538]/30 bg-[#18021B] p-5 text-left space-y-3"
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <div className="h-12 w-12 rounded-2xl bg-[#310603] border border-[#F5C538]/40 flex items-center justify-center text-[#F5C538]">
+                    <Folder className="w-6 h-6" />
+                  </div>
+                  <span className="inline-flex items-center gap-1 rounded-full border border-[#F5C538]/35 bg-[#140117] px-2.5 py-1 text-[11px] font-bold text-[#F5C538]">
+                    <Lock className="w-3 h-3" />
+                    Terkunci
+                  </span>
+                </div>
+                <div>
+                  <div className="text-base font-extrabold text-[#FDF39D]">{alb.name}</div>
+                  <p className="text-xs text-[#FFF5D6]/75 mt-1 line-clamp-2">
+                    {alb.description || 'Dokumentasi resmi Dies Natalis ke-44 SMAN 1 Gedeg.'}
+                  </p>
+                </div>
+                <div className="pt-2 border-t border-[#F5C538]/15 flex items-center justify-between text-xs font-bold text-[#A0D9CA]">
+                  <span>{alb.photoCount} Foto Resolusi Penuh</span>
+                  <span className="text-[#F5C538]/85">Cek wajah di atas</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="rounded-2xl border border-dashed border-[#F5C538]/35 bg-[#18021B] p-8 text-center space-y-2">
+            <ImageIcon className="w-8 h-8 text-[#F5C538]/60 mx-auto" />
+            <div className="text-base font-extrabold text-[#FDF39D]">
+              Album foto dokumentasi sedang disiapkan Tim SinemaTIK
+            </div>
+            <p className="text-xs text-[#FFF5D6]/75 max-w-md mx-auto">
+              Segera setelah foto diunggah, Anda dapat memeriksa ketersediaan foto wajah Anda di atas.
+            </p>
+          </div>
+        )}
+      </div>
+
+      {/* Bypass Confirmation Sheet (General Documentation Without Face Scan) */}
+      <ResponsiveSheet
+        open={skipSheetOpen}
+        onClose={() => setSkipSheetOpen(false)}
+        title="Telusuri Dokumentasi Umum"
+        subtitle="Konfirmasi singkat sebelum membuka akses folder tanpa pemindaian wajah."
+      >
+        <div className="space-y-4">
+          <p className="text-xs sm:text-sm text-[#FFF5D6]/90 leading-relaxed">
+            Opsi ini cocok untuk guru, orang tua, atau alumni yang ingin melihat suasana acara secara umum. Anda tetap dapat menelusuri seluruh folder dan menggunakan pencarian wajah kapan saja setelah akses 6 jam terbuka.
+          </p>
+          <label className="flex items-start gap-3 min-h-[44px] cursor-pointer rounded-xl border border-[#F5C538]/30 bg-[#18021B] p-3.5 text-xs sm:text-sm text-[#FDF39D]">
+            <input
+              type="checkbox"
+              checked={skipConfirmed}
+              onChange={(e) => setSkipConfirmed(e.target.checked)}
+              className="mt-0.5 h-5 w-5 accent-[#F5C538] shrink-0"
+            />
+            <span>
+              Saya memahami akan menelusuri folder dokumentasi secara manual dan bersedia berdonasi sukarela untuk dukungan dokumentasi SinemaTIK.
+            </span>
+          </label>
+          <button
+            type="button"
+            disabled={!skipConfirmed}
+            onClick={() => {
+              try {
+                sessionStorage.removeItem(PRECHECK_MATCHES_KEY);
+              } catch {}
+              setSkipSheetOpen(false);
+              openDonationSheet();
+            }}
+            className="w-full min-h-[48px] rounded-xl bg-gradient-to-r from-[#E09D17] to-[#F5C538] text-[#310603] text-sm font-extrabold disabled:opacity-40"
+          >
+            Lanjut ke Donasi QRIS
+          </button>
+        </div>
+      </ResponsiveSheet>
+
+      {/* Donation QRIS ResponsiveSheet */}
+      <ResponsiveSheet
+        open={donateOpen}
+        onClose={() => setDonateOpen(false)}
+        title="Buka Akses Galeri Foto (6 Jam)"
+        subtitle="Donasi dukungan produksi AVERSA 44 x SinemaTIK. Tautan sementara otomatis dikirim ke WhatsApp Anda."
+      >
+        {!activeDonation ? (
+          <form onSubmit={handleCreateDonation} className="space-y-4">
+            {donateError && (
+              <div className="rounded-xl border border-[#F5B8CB]/50 bg-[#7D1B05]/40 p-3 text-xs font-bold text-[#FFF5D6]">
+                {donateError}
+              </div>
+            )}
+
+            <div>
+              <label htmlFor="gal-name" className="block text-xs font-bold text-[#F7D160] mb-1.5">
+                Nama Lengkap *
+              </label>
+              <input
+                id="gal-name"
+                type="text"
+                required
+                value={donorName}
+                onChange={(e) => setDonorName(e.target.value)}
+                placeholder="Contoh: Nadia Kusuma"
+                className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#140117] border border-[#F5C538]/35 text-sm text-[#FFF5D6]"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="gal-phone" className="block text-xs font-bold text-[#F7D160] mb-1.5">
+                Nomor WhatsApp Aktif (Pengiriman Link 6 Jam) *
+              </label>
+              <input
+                id="gal-phone"
+                type="tel"
+                required
+                value={donorPhone}
+                onChange={(e) => setDonorPhone(e.target.value)}
+                placeholder="081234567890"
+                className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#140117] border border-[#F5C538]/35 text-sm text-[#FFF5D6]"
+              />
+            </div>
+
+            <div className="space-y-2">
+              <label htmlFor="gal-amount" className="block text-xs font-bold text-[#F7D160]">
+                Pilih atau Isi Nominal Donasi (Minimal {formatRupiah(minDonation)})
+              </label>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {quickNominals.map((nom) => (
+                  <button
+                    key={nom}
+                    type="button"
+                    onClick={() => setAmountBase(nom)}
+                    className={`min-h-[44px] rounded-xl border text-xs font-extrabold transition-colors ${
+                      amountBase === nom
+                        ? 'bg-[#F5C538] border-[#F5C538] text-[#310603]'
+                        : 'bg-[#18021B] border-[#F5C538]/30 text-[#FDF39D]'
+                    }`}
+                  >
+                    {formatRupiah(nom)}
+                  </button>
+                ))}
+              </div>
+              <input
+                id="gal-amount"
+                type="number"
+                min={minDonation}
+                max={10000000}
+                step={500}
+                required
+                value={amountBase}
+                onChange={(e) => setAmountBase(Number(e.target.value))}
+                className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#140117] border border-[#F5C538]/35 text-sm font-bold text-[#F5C538]"
+              />
+            </div>
+
+            <TurnstileChallenge action="gallery" onToken={setTurnstileToken} resetKey={turnstileReset} />
+
+            <button
+              type="submit"
+              disabled={creatingDonation}
+              className="w-full min-h-[48px] rounded-xl bg-gradient-to-r from-[#E09D17] to-[#F5C538] text-[#310603] text-sm font-extrabold disabled:opacity-50"
+            >
+              {creatingDonation ? 'Membuat Kode QRIS...' : `Lanjut Bayar QRIS (${formatRupiah(amountBase)})`}
+            </button>
+          </form>
+        ) : (
+          <div className="space-y-4">
+            <div className="rounded-2xl border border-[#F5C538]/40 bg-[#18021B] p-4 text-center space-y-3">
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-[#A0D9CA] font-bold">Kode Donasi: {activeDonation.donation_code}</span>
+                <span className="rounded-full bg-[#310603] border border-[#F5C538]/50 px-2.5 py-0.5 font-extrabold text-[#F5C538]">
+                  {activeDonation.payment_status}
+                </span>
+              </div>
+
+              <div>
+                <div className="text-xs text-[#FFF5D6]/80">Total Bayar QRIS (Termasuk Kode Unik)</div>
+                <div className="text-2xl font-extrabold text-[#F7D160]">{formatRupiah(activeDonation.total_amount)}</div>
+              </div>
+
+              {qrisDataUrl && (
+                <div className="inline-block rounded-2xl bg-[#FFF5D6] p-3 shadow-xl">
+                  <img src={qrisDataUrl} alt="QRIS Donasi Galeri" className="w-56 h-56 object-contain" />
+                </div>
+              )}
+
+              <p className="text-xs text-[#FFF5D6]/85">
+                {activeDonation.payment_method === 'QBIZ_QRIS'
+                  ? 'Pindai QRIS di atas dengan e-wallet atau mobile banking Anda. Halaman ini otomatis terbuka begitu donasi terkonfirmasi.'
+                  : 'Pindai QRIS di atas lalu unggah tangkapan layar bukti transfer agar tautan 6 jam segera dikirim ke WhatsApp Anda.'}
+              </p>
+            </div>
+
+            {activeDonation.payment_method === 'STATIC_QRIS_FALLBACK' && (
+              <div className="rounded-2xl border border-[#A0D9CA]/40 bg-[#18021B] p-4 space-y-2.5">
+                <div className="text-xs font-extrabold text-[#A0D9CA]">Unggah Bukti Transfer QRIS</div>
+                <label className="min-h-[44px] px-4 rounded-xl bg-[#310603] border border-[#F5C538]/50 text-xs font-bold text-[#FDF39D] flex items-center justify-center gap-2 cursor-pointer">
+                  <Upload className="w-4 h-4 text-[#F5C538]" />
+                  <span>{uploadingProof ? 'Mengunggah...' : 'Pilih Foto Bukti Transfer'}</span>
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    disabled={uploadingProof}
+                    onChange={handleUploadProof}
+                    className="sr-only"
+                  />
+                </label>
+                {activeDonation.payment_proof_url && (
+                  <p className="text-xs font-bold text-[#A0D9CA]">
+                    Bukti diterima! Menunggu verifikasi konfirmasi ke WhatsApp {activeDonation.donor_phone}.
+                  </p>
+                )}
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                setActiveDonation(null);
+                setQrisDataUrl(null);
+              }}
+              className="w-full min-h-[44px] rounded-xl border border-[#F5C538]/35 text-xs font-bold text-[#FFF5D6] flex items-center justify-center gap-1.5"
+            >
+              <X className="w-3.5 h-3.5" />
+              <span>Ubah Nominal Donasi</span>
+            </button>
+          </div>
+        )}
+      </ResponsiveSheet>
+    </section>
+  );
+};
