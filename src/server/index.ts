@@ -3742,6 +3742,7 @@ app.post('/api/gallery/public-face-search', async (c) => {
   const teaserExp = Math.floor(Date.now() / 1000) + 180;
   const matches = sorted.slice(0, 12).map((m, idx) => {
     const hasLocalThumb = m.s3Key ? Boolean(getLocalGalleryThumbPath(m.s3Key)) : false;
+    const canServeTeaser = hasLocalThumb || String(m.s3Key || '').startsWith('local:');
     const proxyUrl = m.s3Key
       ? `/api/gallery/teaser-proxy/${m.photoId}?exp=${teaserExp}&sig=${signGalleryTeaserProxy(m.photoId, teaserExp)}`
       : '';
@@ -3750,8 +3751,8 @@ app.post('/api/gallery/public-face-search', async (c) => {
       albumId: m.albumId,
       albumName: m.albumName,
       similarityPct: m.similarityPct,
-      teaserUrl: hasLocalThumb ? proxyUrl : '',
-      ...(idx === 0 && hasLocalThumb && proxyUrl ? { watermarkedProxyUrl: proxyUrl } : {}),
+      teaserUrl: canServeTeaser ? proxyUrl : '',
+      ...(idx === 0 && canServeTeaser && proxyUrl ? { watermarkedProxyUrl: proxyUrl } : {}),
     };
   });
 
