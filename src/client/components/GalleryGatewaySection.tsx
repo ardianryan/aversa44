@@ -43,6 +43,7 @@ interface PreCheckMatchPreview {
   albumName: string;
   similarityPct: number;
   teaserUrl: string;
+  watermarkedProxyUrl?: string;
 }
 
 interface PreCheckResult {
@@ -53,6 +54,105 @@ interface PreCheckResult {
   totalPhotos: number;
   indexedPhotos: number;
 }
+
+const WatermarkedSinematikPreview: React.FC<{ src: string; albumName: string; similarityPct: number }> = ({
+  src,
+  albumName,
+  similarityPct,
+}) => {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [loaded, setLoaded] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoaded(false);
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      if (cancelled || !canvasRef.current) return;
+      const maxW = 920;
+      const scale = Math.min(1, maxW / Math.max(1, img.naturalWidth));
+      const w = Math.max(1, Math.round(img.naturalWidth * scale));
+      const h = Math.max(1, Math.round(img.naturalHeight * scale));
+      const canvas = canvasRef.current;
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
+      ctx.drawImage(img, 0, 0, w, h);
+
+      // Repeating diagonal SinemaTIK watermark across the entire frame
+      ctx.save();
+      ctx.translate(w / 2, h / 2);
+      ctx.rotate((-28 * Math.PI) / 180);
+      const fontSize = Math.max(18, Math.round(w * 0.036));
+      ctx.font = `800 ${fontSize}px "Plus Jakarta Sans", sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const stepX = Math.max(240, Math.round(w * 0.36));
+      const stepY = Math.max(96, Math.round(h * 0.22));
+      for (let y = -h; y <= h; y += stepY) {
+        for (let x = -w; x <= w; x += stepX) {
+          ctx.fillStyle = 'rgba(20, 1, 23, 0.38)';
+          ctx.fillText('SinemaTIK • AVERSA 44', x + 2, y + 2);
+          ctx.fillStyle = 'rgba(253, 243, 157, 0.34)';
+          ctx.fillText('SinemaTIK • AVERSA 44', x, y);
+        }
+      }
+      ctx.restore();
+
+      // Bottom protective gradient strip + SinemaTIK Official Media Partner stamp
+      const barH = Math.max(44, Math.round(h * 0.11));
+      const grad = ctx.createLinearGradient(0, h - barH * 1.4, 0, h);
+      grad.addColorStop(0, 'rgba(20, 1, 23, 0)');
+      grad.addColorStop(1, 'rgba(20, 1, 23, 0.86)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, h - barH * 1.4, w, barH * 1.4);
+
+      const pad = Math.max(14, Math.round(w * 0.025));
+      const stampSize = Math.max(12, Math.round(w * 0.021));
+      ctx.font = `800 ${stampSize}px "Plus Jakarta Sans", sans-serif`;
+      ctx.fillStyle = '#F5C538';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'bottom';
+      ctx.fillText('SinemaTIK • Official Media Partner AVERSA 44', pad, h - pad);
+
+      ctx.font = `700 ${Math.max(11, stampSize - 1)}px "Plus Jakarta Sans", sans-serif`;
+      ctx.fillStyle = '#A0D9CA';
+      ctx.textAlign = 'right';
+      ctx.fillText('PREVIEW BERWATERMARK • BUKA HD', w - pad, h - pad);
+
+      setLoaded(true);
+    };
+    img.src = src;
+    return () => {
+      cancelled = true;
+    };
+  }, [src]);
+
+  return (
+    <div
+      onContextMenu={(e) => e.preventDefault()}
+      className="relative rounded-2xl overflow-hidden border-2 border-[#F5C538]/75 bg-[#140117] shadow-xl select-none"
+    >
+      {!loaded && <div className="aspect-[16/10] w-full animate-pulse bg-[#26042A]" />}
+      <canvas
+        ref={canvasRef}
+        className={`w-full h-auto block pointer-events-none select-none ${loaded ? '' : 'hidden'}`}
+      />
+      <div className="absolute top-3 left-3 right-3 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+        <span className="inline-flex items-center gap-1.5 rounded-full bg-[#18021B]/90 border border-[#F5C538]/60 px-3 py-1 text-[11px] font-extrabold text-[#FDF39D]">
+          <Sparkles className="w-3.5 h-3.5 text-[#F5C538]" />
+          <span>Contoh Foto Ditemukan • {albumName}</span>
+        </span>
+        <span className="rounded-full bg-[#310603]/90 border border-[#A0D9CA]/60 px-3 py-1 text-[11px] font-extrabold text-[#A0D9CA]">
+          Cocok {similarityPct}%
+        </span>
+      </div>
+    </div>
+  );
+};
 
 function formatCountdown(sec: number): string {
   const safe = Math.max(0, Math.floor(sec));
@@ -109,10 +209,12 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
   const [faceProgress, setFaceProgress] = useState(0);
   const [selfiePreviewUrl, setSelfiePreviewUrl] = useState('');
   const [cameraActive, setCameraActive] = useState(false);
+  const [cameraSheetOpen, setCameraSheetOpen] = useState(false);
   const [frontFlashEnabled, setFrontFlashEnabled] = useState(true);
   const [flashActive, setFlashActive] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const resultAnchorRef = useRef<HTMLDivElement | null>(null);
 
   const [preCheckStage, setPreCheckStage] = useState<'scan' | 'found' | 'not_found'>('scan');
   const [preCheckResult, setPreCheckResult] = useState<PreCheckResult | null>(null);
@@ -299,8 +401,8 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
   }, []);
 
   useEffect(() => {
-    if (!faceSheetOpen) stopCamera();
-  }, [faceSheetOpen, stopCamera]);
+    if (!faceSheetOpen && !cameraSheetOpen) stopCamera();
+  }, [faceSheetOpen, cameraSheetOpen, stopCamera]);
 
   const startCamera = async () => {
     setFaceStatus('');
@@ -383,6 +485,7 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
         };
         setPreCheckResult(result);
         stopCamera();
+        setCameraSheetOpen(false);
         setFaceStatus('');
         if (result.matchedCount > 0) {
           const compactMatches = result.allPhotoIds.map((id) => {
@@ -403,6 +506,9 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
           setConfirmManualBrowse(false);
           setPreCheckStage('not_found');
         }
+        window.setTimeout(() => {
+          resultAnchorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 120);
       }
     } catch (err: any) {
       setFaceProgress(0);
@@ -410,21 +516,6 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
     } finally {
       setFaceBusy(false);
     }
-  };
-
-  const handleFaceFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const dataUrl = String(reader.result || '');
-      const img = new Image();
-      img.onload = () => {
-        void runFaceSearchOnSource(img, dataUrl);
-      };
-      img.src = dataUrl;
-    };
-    reader.readAsDataURL(file);
   };
 
   const handleCaptureCamera = async () => {
@@ -1076,25 +1167,17 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
           open={faceSheetOpen}
           onClose={() => setFaceSheetOpen(false)}
           title="Cari Foto Berdasarkan Wajah"
-          subtitle="Unggah selfie atau gunakan kamera untuk menyaring foto yang menampilkan wajah Anda."
+          subtitle="Gunakan kamera selfie langsung untuk menyaring foto yang menampilkan wajah Anda."
         >
           <div className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <label className="min-h-[52px] px-4 py-3 rounded-2xl border border-[#F5C538]/50 bg-[#18021B] hover:bg-[#310603] text-sm font-extrabold text-[#FDF39D] flex items-center justify-center gap-2 cursor-pointer">
-                <Upload className="w-4 h-4 text-[#F5C538]" />
-                <span>Unggah Foto Selfie</span>
-                <input type="file" accept="image/png,image/jpeg,image/webp" onChange={handleFaceFileUpload} className="sr-only" />
-              </label>
-
-              <button
-                type="button"
-                onClick={() => (cameraActive ? stopCamera() : void startCamera())}
-                className="min-h-[52px] px-4 py-3 rounded-2xl border border-[#A0D9CA]/55 bg-[#18021B] hover:bg-[#26042A] text-sm font-extrabold text-[#A0D9CA] flex items-center justify-center gap-2"
-              >
-                <Camera className="w-4 h-4" />
-                <span>{cameraActive ? 'Matikan Kamera' : 'Buka Kamera Selfie'}</span>
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => (cameraActive ? stopCamera() : void startCamera())}
+              className="w-full min-h-[52px] px-4 py-3 rounded-2xl bg-gradient-to-r from-[#E09D17] via-[#F5C538] to-[#F7D160] text-[#310603] text-sm font-extrabold flex items-center justify-center gap-2 shadow-lg hover:brightness-105"
+            >
+              <Camera className="w-4 h-4" />
+              <span>{cameraActive ? 'Matikan Kamera' : 'Buka Kamera Selfie'}</span>
+            </button>
 
             {cameraActive && renderCameraScannerBox('space-y-3 rounded-2xl border border-[#F5C538]/40 bg-[#140117] p-3')}
 
@@ -1207,37 +1290,26 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
               Pastikan Foto Anda Ada di Arsip Sebelum Berdonasi
             </h2>
             <p className="text-xs sm:text-sm text-[#FFF5D6]/85 max-w-2xl">
-              Unggah 1 foto selfie yang jelas atau gunakan kamera langsung. Pemindaian wajah berjalan aman di perangkat Anda dan foto selfie tidak disimpan ke server.
+              Gunakan kamera selfie langsung untuk memindai wajah Anda. Pemindaian berjalan aman di perangkat Anda dan foto selfie tidak disimpan ke server.
             </p>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-2xl">
-            <label className="min-h-[52px] px-5 py-3 rounded-2xl bg-gradient-to-r from-[#E09D17] via-[#F5C538] to-[#F7D160] text-[#310603] text-sm font-extrabold flex items-center justify-center gap-2 cursor-pointer shadow-lg hover:brightness-105">
-              <Upload className="w-4 h-4" />
-              <span>{faceBusy ? 'Memindai...' : 'Unggah Foto Selfie'}</span>
-              <input
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                disabled={faceBusy}
-                onChange={handleFaceFileUpload}
-                className="sr-only"
-              />
-            </label>
-
+          <div className="flex flex-wrap items-center gap-3">
             <button
               type="button"
               disabled={faceBusy}
-              onClick={() => (cameraActive ? stopCamera() : void startCamera())}
-              className="min-h-[52px] px-5 py-3 rounded-2xl border border-[#A0D9CA]/60 bg-[#18021B] hover:bg-[#310603] text-sm font-extrabold text-[#A0D9CA] flex items-center justify-center gap-2 disabled:opacity-50"
+              onClick={() => {
+                setCameraSheetOpen(true);
+                void startCamera();
+              }}
+              className="min-h-[52px] px-6 py-3 rounded-2xl bg-gradient-to-r from-[#E09D17] via-[#F5C538] to-[#F7D160] text-[#310603] text-sm font-extrabold flex items-center justify-center gap-2 shadow-lg hover:brightness-105 disabled:opacity-50"
             >
               <Camera className="w-4 h-4" />
-              <span>{cameraActive ? 'Matikan Kamera' : 'Buka Kamera Selfie'}</span>
+              <span>{faceBusy ? 'Memindai Wajah...' : 'Buka Kamera Selfie'}</span>
             </button>
           </div>
 
-          {cameraActive && renderCameraScannerBox('max-w-md space-y-3 rounded-2xl border border-[#F5C538]/40 bg-[#140117] p-4')}
-
-          {renderFaceScanFeedback()}
+          {!cameraSheetOpen && renderFaceScanFeedback()}
 
           <div className="pt-2 border-t border-[#F5C538]/20 flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-4">
@@ -1269,9 +1341,12 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
         </div>
       )}
 
-      {/* STAGE 2A: PHOTOS FOUND -> BLURRED TEASER + DONATION CTA */}
+      {/* STAGE 2A: PHOTOS FOUND -> 1 WATERMARKED PREVIEW + BLURRED TEASERS + DONATION CTA */}
       {preCheckStage === 'found' && preCheckResult && (
-        <div className="rounded-3xl border border-[#F5C538] bg-gradient-to-br from-[#250428] to-[#18021B] p-6 sm:p-8 space-y-5 shadow-2xl">
+        <div
+          ref={resultAnchorRef}
+          className="scroll-mt-24 rounded-3xl border border-[#F5C538] bg-gradient-to-br from-[#250428] to-[#18021B] p-6 sm:p-8 space-y-5 shadow-2xl"
+        >
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="space-y-1.5">
               <div className="inline-flex items-center gap-1.5 rounded-full bg-[#310603] border border-[#F5C538] px-3 py-1 text-xs font-extrabold text-[#F5C538]">
@@ -1312,29 +1387,51 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
           )}
 
           {preCheckResult.matches.length > 0 && (
-            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3">
-              {preCheckResult.matches.map((m) => (
-                <div
-                  key={m.photoId}
-                  className="relative aspect-[4/3] rounded-2xl overflow-hidden border border-[#F5C538]/40 bg-[#140117]"
-                >
-                  {m.teaserUrl ? (
-                    <img
-                      src={m.teaserUrl}
-                      alt="Pratinjau foto terkunci"
-                      className="w-full h-full object-cover blur-md scale-110 pointer-events-none select-none opacity-80"
-                    />
-                  ) : (
-                    <div className="w-full h-full bg-[#250428]" />
-                  )}
-                  <div className="absolute inset-0 bg-[#140117]/40 flex flex-col items-center justify-center gap-1 p-2 text-center">
-                    <Lock className="w-5 h-5 text-[#F5C538]" />
-                    <span className="rounded-full bg-[#310603]/90 border border-[#F5C538]/50 px-2 py-0.5 text-[10px] font-extrabold text-[#FDF39D]">
-                      Cocok {m.similarityPct}%
-                    </span>
-                  </div>
+            <div className="space-y-4">
+              {(preCheckResult.matches[0].watermarkedProxyUrl || preCheckResult.matches[0].teaserUrl) && (
+                <div className="max-w-2xl">
+                  <WatermarkedSinematikPreview
+                    src={preCheckResult.matches[0].watermarkedProxyUrl || preCheckResult.matches[0].teaserUrl}
+                    albumName={preCheckResult.matches[0].albumName}
+                    similarityPct={preCheckResult.matches[0].similarityPct}
+                  />
                 </div>
-              ))}
+              )}
+
+              {preCheckResult.matches.length > 1 && (
+                <div className="grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-6 gap-3">
+                  {preCheckResult.matches.slice(1).map((m) => (
+                    <div
+                      key={m.photoId}
+                      className="relative aspect-[4/3] rounded-2xl overflow-hidden border border-[#F5C538]/40 bg-[#140117]"
+                    >
+                      {m.teaserUrl ? (
+                        <img
+                          src={m.teaserUrl}
+                          alt="Pratinjau foto terkunci"
+                          className="w-full h-full object-cover blur-md scale-110 pointer-events-none select-none opacity-80"
+                        />
+                      ) : (
+                        <div className="w-full h-full bg-[#250428]" />
+                      )}
+                      <div className="absolute inset-0 bg-[#140117]/40 flex flex-col items-center justify-center gap-1 p-2 text-center">
+                        <Lock className="w-4 h-4 text-[#F5C538]" />
+                        <span className="rounded-full bg-[#310603]/90 border border-[#F5C538]/50 px-2 py-0.5 text-[10px] font-extrabold text-[#FDF39D]">
+                          Cocok {m.similarityPct}%
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                  {preCheckResult.matchedCount > preCheckResult.matches.length && (
+                    <div className="aspect-[4/3] rounded-2xl border border-dashed border-[#F5C538]/45 bg-[#18021B] flex flex-col items-center justify-center p-2 text-center">
+                      <span className="text-base font-extrabold text-[#F5C538]">
+                        +{preCheckResult.matchedCount - preCheckResult.matches.length}
+                      </span>
+                      <span className="text-[11px] font-bold text-[#FFF5D6]/80">foto lainnya</span>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
@@ -1355,7 +1452,10 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
 
       {/* STAGE 2B: 0 RESULTS -> OFFICIAL ANTI-DISAPPOINTMENT CONFIRMATION */}
       {preCheckStage === 'not_found' && preCheckResult && (
-        <div className="rounded-3xl border border-[#F5B8CB]/50 bg-[#250428] p-6 sm:p-8 space-y-5 shadow-xl">
+        <div
+          ref={resultAnchorRef}
+          className="scroll-mt-24 rounded-3xl border border-[#F5B8CB]/50 bg-[#250428] p-6 sm:p-8 space-y-5 shadow-xl"
+        >
           <div className="space-y-2">
             <div className="inline-flex items-center gap-1.5 rounded-full bg-[#310603] border border-[#F5B8CB]/50 px-3 py-1 text-xs font-extrabold text-[#F5B8CB]">
               <span>Foto Wajah Anda Belum Ditemukan</span>
@@ -1515,6 +1615,22 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
           </div>
         )}
       </div>
+
+      {/* Pre-Donation Camera Selfie Popup Sheet */}
+      <ResponsiveSheet
+        open={cameraSheetOpen}
+        onClose={() => {
+          setCameraSheetOpen(false);
+          stopCamera();
+        }}
+        title="Pindai Wajah Selfie"
+        subtitle="Posisikan wajah di dalam oval, lalu tekan tombol pindai. Hasil akan tampil otomatis setelah selesai."
+      >
+        <div className="space-y-4">
+          {renderCameraScannerBox('space-y-3 rounded-2xl border border-[#F5C538]/40 bg-[#140117] p-3')}
+          {renderFaceScanFeedback()}
+        </div>
+      </ResponsiveSheet>
 
       {/* Bypass Confirmation Sheet (General Documentation Without Face Scan) */}
       <ResponsiveSheet

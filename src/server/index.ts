@@ -3670,6 +3670,19 @@ async function deleteGalleryStoredObject(s3Key: string) {
   }
 }
 
+function signGalleryTeaserProxy(photoId: number, expSec: number): string {
+  const secret = process.env.TICKET_HMAC_SECRET || 'local_dev_hmac_secret';
+  return crypto.createHmac('sha256', secret).update(`gal-teaser:${photoId}:${expSec}`).digest('hex');
+}
+
+function verifyGalleryTeaserProxy(photoId: number, expSec: number, sig: string): boolean {
+  if (!Number.isFinite(expSec) || expSec < Math.floor(Date.now() / 1000)) return false;
+  const expected = signGalleryTeaserProxy(photoId, expSec);
+  const a = Buffer.from(expected, 'utf8');
+  const b = Buffer.from(String(sig || ''), 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
 app.post('/api/gallery/public-face-search', async (c) => {
   const ip = String((c as any).get('clientIp') || 'unknown');
   const now = Date.now();
@@ -3703,12 +3716,21 @@ app.post('/api/gallery/public-face-search', async (c) => {
     else albumMap.set(m.albumId, { albumId: m.albumId, albumName: m.albumName, count: 1 });
   }
 
-  const matches = sorted.slice(0, 12).map((m) => ({
+  const teaserExp = Math.floor(Date.now() / 1000) + 180;
+  const matches = sorted.slice(0, 12).map((m, idx) => ({
     photoId: m.photoId,
     albumId: m.albumId,
     albumName: m.albumName,
     similarityPct: m.similarityPct,
     teaserUrl: m.s3Key ? resolveGalleryPhotoUrls(m.s3Key, 'teaser.jpg', 120).previewUrl : '',
+    ...(idx === 0 && m.s3Key
+      ? {
+          watermarkedProxyUrl: `/api/gallery/teaser-proxy/${m.photoId}?exp=${teaserExp}&sig=${signGalleryTeaserProxy(
+            m.photoId,
+            teaserExp
+          )}`,
+        }
+      : {}),
   }));
 
   return c.json({
@@ -3719,6 +3741,45 @@ app.post('/api/gallery/public-face-search', async (c) => {
     matches,
     totalPhotos,
     indexedPhotos,
+  });
+});
+
+app.get('/api/gallery/teaser-proxy/:id', async (c) => {
+  const id = Number(c.req.param('id'));
+  const exp = Number(c.req.query('exp') || 0);
+  const sig = String(c.req.query('sig') || '');
+  if (!Number.isInteger(id) || id <= 0 || !verifyGalleryTeaserProxy(id, exp, sig)) {
+    return c.json({ success: false, error: 'Tautan preview tidak valid atau kedaluwarsa.' }, 403);
+  }
+  const res = await pool.query('SELECT s3_key, mime_type FROM gallery_photos WHERE id = $1', [id]);
+  const photo = res.rows[0];
+  if (!photo?.s3_key) return c.notFound();
+
+  if (String(photo.s3_key).startsWith('local:')) {
+    const filename = path.basename(String(photo.s3_key).slice('local:'.length));
+    const localPath = path.join(process.cwd(), 'public', 'uploads', 'gallery', filename);
+    if (!fs.existsSync(localPath)) return c.notFound();
+    const buf = await fs.promises.readFile(localPath);
+    return new Response(buf, {
+      status: 200,
+      headers: {
+        'Content-Type': photo.mime_type || 'image/jpeg',
+        'Cache-Control': 'private, max-age=120',
+      },
+    });
+  }
+
+  if (!isGalleryS3Configured()) return c.json({ success: false, error: 'S3 belum terkonfigurasi.' }, 503);
+  const signedUrl = createS3PresignedGetUrl(photo.s3_key, 60);
+  const upstream = await fetch(signedUrl, { signal: AbortSignal.timeout(15000) });
+  if (!upstream.ok) return c.json({ success: false, error: 'Gagal mengambil pratinjau dari S3.' }, 502);
+  const contentType = upstream.headers.get('content-type') || photo.mime_type || 'image/jpeg';
+  return new Response(upstream.body, {
+    status: 200,
+    headers: {
+      'Content-Type': contentType,
+      'Cache-Control': 'private, max-age=120',
+    },
   });
 });
 
