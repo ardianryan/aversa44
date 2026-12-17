@@ -935,21 +935,7 @@ app.post('/api/webhooks/whatsapp', async (c) => {
                 day: '2-digit',
                 month: 'short',
               });
-              replyToAdmin = `LUNAS: Donasi galeri ${targetOrderCode} (${gal.donor_name}, Rp ${Number(gal.total_amount).toLocaleString('id-ID')}) telah disahkan. Link 6 jam dikirim ke WA donatur.`;
-              const donorPhone = normalizePhone(gal.donor_phone);
-              if (donorPhone) {
-                notifyCustomer = {
-                  phone: donorPhone,
-                  message: [
-                    `Terima kasih *${gal.donor_name}*! Donasi dokumentasi AVERSA 44 x SinemaTIK (*${targetOrderCode}*, Rp ${Number(gal.total_amount).toLocaleString('id-ID')}) telah DITERIMA.`,
-                    ``,
-                    `Buka Galeri Foto & Unduh HD (berlaku ${settledGal.accessHours} jam s.d. ${expLabel} WIB):`,
-                    `${PUBLIC_SITE_URL}/galeri?token=${settledGal.rawToken}`,
-                    ``,
-                    `Anda dapat mencari foto berdasarkan wajah atau menelusuri semua album.`,
-                  ].join('\n'),
-                };
-              }
+              replyToAdmin = `LUNAS: Donasi galeri ${targetOrderCode} (${gal.donor_name}, Rp ${Number(gal.total_amount).toLocaleString('id-ID')}) telah disahkan. Akses galeri ${settledGal.accessHours} jam aktif (berlaku s.d. ${expLabel} WIB).`;
             }
           } else {
             if (gal.payment_status === 'PAID') {
@@ -1065,6 +1051,70 @@ app.post('/api/webhooks/whatsapp', async (c) => {
       await sendWhatsappDocument(phone, xlsxBuf, filename, caption, fallbackUrl);
     } catch {
       console.error('[wa export] send document failed');
+    }
+    return c.json({ success: true });
+  }
+
+  // 1c) User-initiated Gallery 6-hour link request: GALERI AVERSA [GAL44-...]
+  const galReqMatch = /^GALERI\s+AVERSA(?:\s+(GAL44-[A-Z0-9-]+))?$/i.exec(bodyText);
+  if (galReqMatch) {
+    const requestedCode = galReqMatch[1] ? galReqMatch[1].trim().toUpperCase() : '';
+    const client = await pool.connect();
+    let isNew = false;
+    try {
+      const receipt = await client.query(
+        'INSERT INTO wallet_webhook_receipts (session_id, message_id) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING message_id',
+        [String(data.session_id || data.device_id || ''), messageId]
+      );
+      isNew = Boolean(receipt.rowCount);
+    } finally {
+      client.release();
+    }
+    if (!isNew) return c.json({ success: true, duplicate: true });
+
+    const galQuery = requestedCode
+      ? await pool.query(
+          `SELECT * FROM gallery_donations WHERE donation_code = $1 AND payment_status = 'PAID' AND access_expires_at > NOW()`,
+          [requestedCode]
+        )
+      : await pool.query(
+          `SELECT * FROM gallery_donations WHERE payment_status = 'PAID' AND access_expires_at > NOW() ORDER BY paid_at DESC NULLS LAST, id DESC LIMIT 40`
+        );
+
+    const matched = galQuery.rows.find((row: any) => normalizePhone(String(row.donor_phone || '')) === phone);
+    if (!matched || !matched.access_token_plain) {
+      try {
+        await sendWhatsappText(
+          phone,
+          requestedCode
+            ? `Maaf, akses galeri untuk kode *${requestedCode}* belum lunas, sudah melewati masa aktif 6 jam, atau tidak terdaftar pada nomor WhatsApp ini. Cek status di ${PUBLIC_SITE_URL}/galeri.`
+            : `Belum ada donasi galeri aktif dari nomor WhatsApp ini dalam 6 jam terakhir. Silakan buka ${PUBLIC_SITE_URL}/galeri untuk mengakses arsip.`
+        );
+      } catch {
+        console.error('[wa gallery] reply unavailable');
+      }
+      return c.json({ success: true });
+    }
+
+    const expLabel = new Date(matched.access_expires_at).toLocaleString('id-ID', {
+      timeZone: 'Asia/Jakarta',
+      hour: '2-digit',
+      minute: '2-digit',
+      day: '2-digit',
+      month: 'short',
+    });
+    const linkMsg = [
+      `Halo *${matched.donor_name}*! Ini tautan Galeri Dokumentasi AVERSA 44 x SinemaTIK (*${matched.donation_code}*):`,
+      ``,
+      `${PUBLIC_SITE_URL}/galeri?token=${matched.access_token_plain}`,
+      ``,
+      `Berlaku hingga ${expLabel} WIB. Simpan pesan ini agar mudah dibuka kembali.`,
+    ].join('\n');
+    try {
+      await sendWhatsappText(phone, linkMsg);
+      await pool.query('UPDATE gallery_donations SET wa_sent_at = COALESCE(wa_sent_at, NOW()) WHERE id = $1', [matched.id]);
+    } catch {
+      console.error('[wa gallery] reply failed');
     }
     return c.json({ success: true });
   }
@@ -1343,7 +1393,6 @@ app.post('/api/webhooks/qbiz', async (c) => {
       }
       const settledGal = await settleGalleryDonation(dbClient, gal.id);
       await dbClient.query('COMMIT');
-      void notifyGalleryDonorWhatsApp(settledGal.row, settledGal.rawToken, settledGal.expiresAt, settledGal.accessHours);
       return c.json({ success: true, donationCode: settledGal.row.donation_code, status: settledGal.row.payment_status });
     }
 
@@ -3452,7 +3501,7 @@ async function verifyGalleryAccessToken(rawToken: string) {
   if (!/^[a-f0-9]{64}$/i.test(token)) return null;
   const hashHex = crypto.createHash('sha256').update(token).digest('hex');
   const res = await pool.query(
-    `SELECT id, donation_code, donor_name, total_amount, payment_status, access_token_hash, access_expires_at
+    `SELECT id, donation_code, donor_name, total_amount, payment_status, access_token_hash, access_token_plain, access_expires_at
      FROM gallery_donations
      WHERE access_token_hash = $1 AND payment_status = 'PAID'`,
     [hashHex]
@@ -3467,7 +3516,14 @@ async function verifyGalleryAccessToken(rawToken: string) {
 }
 
 function getGalleryTokenFromReq(c: any): string {
-  return String(c.req.header('X-Gallery-Token') || c.req.query('token') || '').trim();
+  const headerOrQuery = String(c.req.header('X-Gallery-Token') || c.req.query('token') || '').trim();
+  if (headerOrQuery) return headerOrQuery;
+  return String(getCookie(c, 'aversa44_gallery_access') || '').trim();
+}
+
+function buildGalleryWhatsappLink(text: string): string {
+  const botPhone = normalizePhone(process.env.WHATSAPP_BOT_PHONE || '');
+  return botPhone ? `https://wa.me/${botPhone}?text=${encodeURIComponent(text)}` : '';
 }
 
 function slugifyGalleryLabel(label: string): string {
@@ -3515,6 +3571,7 @@ app.get('/api/gallery/public-info', async (c) => {
     subtitle: cfg.subtitle,
     paymentMode,
     s3Configured: isS3Configured(),
+    whatsappRecoverUrl: buildGalleryWhatsappLink('GALERI AVERSA'),
   });
 });
 
@@ -3840,7 +3897,6 @@ app.get('/api/gallery/donations/:code/status', async (c) => {
           const settled = await settleGalleryDonation(dbClient, row.id);
           await dbClient.query('COMMIT');
           row = settled.row;
-          void notifyGalleryDonorWhatsApp(settled.row, settled.rawToken, settled.expiresAt, settled.accessHours);
         } finally {
           dbClient.release();
         }
@@ -3851,6 +3907,19 @@ app.get('/api/gallery/donations/:code/status', async (c) => {
   }
 
   const paid = row.payment_status === 'PAID';
+  const remainingSec =
+    paid && row.access_expires_at
+      ? Math.max(0, Math.floor((new Date(row.access_expires_at).getTime() - Date.now()) / 1000))
+      : 0;
+  if (paid && row.access_token_plain && remainingSec > 0) {
+    setCookie(c, 'aversa44_gallery_access', String(row.access_token_plain), {
+      httpOnly: true,
+      sameSite: 'Lax',
+      path: '/',
+      maxAge: remainingSec,
+      secure: isHttpsRequest(c),
+    });
+  }
   return c.json({
     success: true,
     donationCode: row.donation_code,
@@ -3859,6 +3928,7 @@ app.get('/api/gallery/donations/:code/status', async (c) => {
     accessToken: paid ? row.access_token_plain : null,
     expiresAt: paid ? row.access_expires_at : null,
     unlockUrl: paid && row.access_token_plain ? `${PUBLIC_SITE_URL}/galeri?token=${row.access_token_plain}` : null,
+    whatsappSaveUrl: paid ? buildGalleryWhatsappLink(`GALERI AVERSA ${row.donation_code}`) : null,
   });
 });
 
@@ -3896,7 +3966,6 @@ app.post('/api/gallery/donations/:code/simulate-qbiz-webhook', async (c) => {
     dbClient.release();
   }
 
-  void notifyGalleryDonorWhatsApp(settled.row, settled.rawToken, settled.expiresAt, settled.accessHours);
   return c.json({
     success: true,
     signatureVerified: true,
@@ -3909,6 +3978,7 @@ app.get('/api/gallery/session', async (c) => {
   const token = getGalleryTokenFromReq(c);
   const access = await verifyGalleryAccessToken(token);
   if (!access) {
+    deleteCookie(c, 'aversa44_gallery_access', { path: '/' });
     return c.json({ success: false, error: 'Tautan akses galeri tidak valid atau masa aktif 6 jam telah habis.' }, 401);
   }
 
@@ -3932,12 +4002,24 @@ app.get('/api/gallery/session', async (c) => {
   ]);
 
   const remainingSec = Math.max(0, Math.floor((new Date(access.access_expires_at).getTime() - Date.now()) / 1000));
+  if (remainingSec > 0) {
+    setCookie(c, 'aversa44_gallery_access', token, {
+      httpOnly: true,
+      sameSite: 'Lax',
+      path: '/',
+      maxAge: remainingSec,
+      secure: isHttpsRequest(c),
+    });
+  }
+  const activeToken = String(access.access_token_plain || token);
   return c.json({
     success: true,
     donorName: access.donor_name,
     donationCode: access.donation_code,
     expiresAt: access.access_expires_at,
     remainingSec,
+    unlockUrl: `${PUBLIC_SITE_URL}/galeri?token=${activeToken}`,
+    whatsappSaveUrl: buildGalleryWhatsappLink(`GALERI AVERSA ${access.donation_code}`),
     albums: albumsRes.rows,
     totalPhotos: Number(countsRes.rows[0]?.total || 0),
     indexedPhotos: Number(countsRes.rows[0]?.indexed || 0),

@@ -2,24 +2,35 @@ type FaceApiModule = typeof import('@vladmandic/face-api');
 
 let cachedApi: FaceApiModule | null = null;
 let loadModelsPromise: Promise<FaceApiModule> | null = null;
+let modelsReady = false;
+
+export type FaceProgressCallback = (pct: number, label: string) => void;
 
 /**
  * Dynamically imports @vladmandic/face-api and loads tiny face detector +
  * 68-point tiny landmarks + 128-d recognition models on demand.
  */
-export async function loadFaceModels(): Promise<FaceApiModule> {
-  if (cachedApi && loadModelsPromise) {
+export async function loadFaceModels(onProgress?: FaceProgressCallback): Promise<FaceApiModule> {
+  if (cachedApi && loadModelsPromise && modelsReady) {
+    onProgress?.(70, 'Model AI siap di memori perangkat...');
+    return loadModelsPromise;
+  }
+  if (loadModelsPromise) {
+    onProgress?.(45, 'Mengunduh & menyiapkan model pengenalan wajah (~6,4 MB)...');
     return loadModelsPromise;
   }
   loadModelsPromise = (async () => {
+    onProgress?.(18, 'Menyiapkan mesin AI pengenalan wajah...');
     const faceapi = await import('@vladmandic/face-api');
     const modelBase = '/models/face-api';
-    await Promise.all([
-      faceapi.nets.tinyFaceDetector.loadFromUri(modelBase),
-      faceapi.nets.faceLandmark68TinyNet.loadFromUri(modelBase),
-      faceapi.nets.faceRecognitionNet.loadFromUri(modelBase),
-    ]);
+    onProgress?.(38, 'Mengunduh model deteksi wajah (~6,4 MB, hanya pertama kali)...');
+    await faceapi.nets.tinyFaceDetector.loadFromUri(modelBase);
+    onProgress?.(55, 'Mengunduh model titik landmark wajah...');
+    await faceapi.nets.faceLandmark68TinyNet.loadFromUri(modelBase);
+    onProgress?.(72, 'Mengunduh model pencocokan wajah (128-d)...');
+    await faceapi.nets.faceRecognitionNet.loadFromUri(modelBase);
     cachedApi = faceapi;
+    modelsReady = true;
     return faceapi;
   })();
   try {
@@ -27,6 +38,7 @@ export async function loadFaceModels(): Promise<FaceApiModule> {
   } catch (err) {
     loadModelsPromise = null;
     cachedApi = null;
+    modelsReady = false;
     throw err;
   }
 }
@@ -76,8 +88,10 @@ export function loadImageElement(url: string): Promise<HTMLImageElement> {
  */
 export async function extractSingleFaceDescriptor(
   source: HTMLImageElement | HTMLVideoElement | HTMLCanvasElement,
+  onProgress?: FaceProgressCallback,
 ): Promise<number[] | null> {
-  const faceapi = await loadFaceModels();
+  const faceapi = await loadFaceModels(onProgress);
+  onProgress?.(82, 'Mendeteksi & memetakan titik wajah pada selfie...');
   const canvas = drawResizedCanvas(source, 960);
   const options = new faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.4 });
   const detections = await faceapi

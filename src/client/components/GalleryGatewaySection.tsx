@@ -101,6 +101,8 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
   const [faceSheetOpen, setFaceSheetOpen] = useState(false);
   const [faceBusy, setFaceBusy] = useState(false);
   const [faceStatus, setFaceStatus] = useState('');
+  const [faceProgress, setFaceProgress] = useState(0);
+  const [selfiePreviewUrl, setSelfiePreviewUrl] = useState('');
   const [cameraActive, setCameraActive] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -150,8 +152,10 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
         if (opts?.albumId) params.set('albumId', String(opts.albumId));
         if (opts?.q?.trim()) params.set('q', opts.q.trim());
         if (opts?.ids && opts.ids.length > 0) params.set('ids', opts.ids.join(','));
+        const headers: Record<string, string> = {};
+        if (tok) headers['X-Gallery-Token'] = tok;
         const res = await fetch(`/api/gallery/photos?${params.toString()}`, {
-          headers: { 'X-Gallery-Token': tok },
+          headers,
         });
         const data = await res.json();
         if (res.ok && data.success) {
@@ -172,21 +176,19 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
 
   const verifySessionToken = useCallback(
     async (tok: string) => {
-      if (!tok) {
-        setSession(null);
-        return;
-      }
       setCheckingSession(true);
       try {
+        const headers: Record<string, string> = {};
+        if (tok) headers['X-Gallery-Token'] = tok;
         const res = await fetch('/api/gallery/session', {
-          headers: { 'X-Gallery-Token': tok },
+          headers,
         });
         const data = await res.json();
         if (res.ok && data.success) {
           setSession(data);
           setRemainingSec(Number(data.remainingSec || 0));
           try {
-            sessionStorage.setItem(SESSION_TOKEN_KEY, tok);
+            if (tok) sessionStorage.setItem(SESSION_TOKEN_KEY, tok);
             const rawPre = sessionStorage.getItem(PRECHECK_MATCHES_KEY);
             if (rawPre) {
               const parsedPre = JSON.parse(rawPre);
@@ -221,9 +223,7 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
   }, [loadPublicInfo]);
 
   useEffect(() => {
-    if (accessToken) {
-      void verifySessionToken(accessToken);
-    }
+    void verifySessionToken(accessToken);
   }, [accessToken, verifySessionToken]);
 
   // Countdown tick for active 6-hour session
@@ -259,7 +259,7 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
           const nextUrl = `${window.location.pathname}?token=${data.accessToken}`;
           window.history.replaceState({}, '', nextUrl);
           setDonateOpen(false);
-          onNotify('Donasi lunas! Link akses 6 jam sudah dikirim ke WhatsApp dan galeri terbuka.');
+          onNotify('Donasi lunas! Link akses 6 jam tersimpan di browser Anda & siap disimpan ke WhatsApp.');
         } else if (res.ok && data.success && data.status === 'REJECTED') {
           setActiveDonation((prev) => (prev ? { ...prev, payment_status: 'REJECTED' } : prev));
         }
@@ -272,7 +272,7 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
 
   // Reload photos when folder or search changes in unlocked mode
   useEffect(() => {
-    if (!session || !accessToken) return;
+    if (!session) return;
     const matchIds = faceFilterMatches ? faceFilterMatches.map((m) => m.photoId) : undefined;
     void loadPhotos(accessToken, {
       albumId: activeAlbumId,
@@ -309,30 +309,37 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
     }
   };
 
-  const runFaceSearchOnSource = async (source: HTMLImageElement | HTMLVideoElement) => {
+  const runFaceSearchOnSource = async (source: HTMLImageElement | HTMLVideoElement, previewDataUrl?: string) => {
     setFaceBusy(true);
-    setFaceStatus('Memuat model AI pengenalan wajah & memindai...');
+    setFaceProgress(12);
+    setFaceStatus('Menyiapkan pemindaian wajah...');
+    if (previewDataUrl) setSelfiePreviewUrl(previewDataUrl);
     try {
-      const descriptor = await extractSingleFaceDescriptor(source);
+      const descriptor = await extractSingleFaceDescriptor(source, (pct, label) => {
+        setFaceProgress(pct);
+        setFaceStatus(label);
+      });
       if (!descriptor) {
+        setFaceProgress(0);
         setFaceStatus('Wajah tidak terdeteksi jelas. Gunakan foto close-up menghadap depan agar hasil akurat.');
         return;
       }
 
-      if (accessToken && session) {
+      if (session) {
+        setFaceProgress(92);
         setFaceStatus('Mencocokkan wajah dengan dokumentasi AVERSA 44...');
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (accessToken) headers['X-Gallery-Token'] = accessToken;
         const res = await fetch('/api/gallery/face-search', {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Gallery-Token': accessToken,
-          },
+          headers,
           body: JSON.stringify({ descriptor }),
         });
         const data = await res.json();
         if (!res.ok || !data.success) {
           throw new Error(data.error || 'Gagal mencocokkan wajah.');
         }
+        setFaceProgress(100);
         const matches: Array<{ photoId: number; similarityPct: number }> = data.matches || [];
         if (matches.length === 0) {
           setFaceStatus('Belum ada foto yang cocok atau foto belum selesai diindeks. Anda tetap dapat membuka semua foto.');
@@ -345,6 +352,7 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
           onNotify(`Ditemukan ${matches.length} foto yang cocok dengan wajah Anda.`);
         }
       } else {
+        setFaceProgress(92);
         setFaceStatus('Memeriksa ketersediaan foto Anda di arsip SinemaTIK...');
         const res = await fetch('/api/gallery/public-face-search', {
           method: 'POST',
@@ -355,6 +363,7 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
         if (!res.ok || !data.success) {
           throw new Error(data.error || 'Gagal memeriksa arsip foto.');
         }
+        setFaceProgress(100);
         const result: PreCheckResult = {
           matchedCount: Number(data.matchedCount || 0),
           allPhotoIds: Array.isArray(data.allPhotoIds) ? data.allPhotoIds : [],
@@ -387,6 +396,7 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
         }
       }
     } catch (err: any) {
+      setFaceProgress(0);
       setFaceStatus(err?.message || 'Gagal menjalankan pengenalan wajah.');
     } finally {
       setFaceBusy(false);
@@ -398,18 +408,91 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
+      const dataUrl = String(reader.result || '');
       const img = new Image();
       img.onload = () => {
-        void runFaceSearchOnSource(img);
+        void runFaceSearchOnSource(img, dataUrl);
       };
-      img.src = String(reader.result || '');
+      img.src = dataUrl;
     };
     reader.readAsDataURL(file);
   };
 
   const handleCaptureCamera = () => {
     if (!videoRef.current) return;
-    void runFaceSearchOnSource(videoRef.current);
+    const v = videoRef.current;
+    let frameUrl = '';
+    try {
+      const c = document.createElement('canvas');
+      c.width = v.videoWidth || 480;
+      c.height = v.videoHeight || 480;
+      const ctx = c.getContext('2d');
+      if (ctx) {
+        ctx.drawImage(v, 0, 0, c.width, c.height);
+        frameUrl = c.toDataURL('image/jpeg', 0.82);
+      }
+    } catch {}
+    void runFaceSearchOnSource(v, frameUrl || undefined);
+  };
+
+  const renderFaceScanFeedback = () => {
+    if (!faceBusy && !faceStatus && !selfiePreviewUrl) return null;
+    return (
+      <div className="rounded-2xl border border-[#F5C538]/40 bg-[#18021B] p-4 space-y-3 max-w-2xl">
+        <div className="flex flex-col sm:flex-row items-center gap-4">
+          {selfiePreviewUrl && (
+            <div className="relative h-28 w-28 sm:h-32 sm:w-32 rounded-2xl overflow-hidden border-2 border-[#F5C538]/75 bg-[#140117] shrink-0 shadow-[0_0_24px_rgba(245,197,56,0.2)]">
+              <img src={selfiePreviewUrl} alt="Pratinjau selfie" className="w-full h-full object-cover" />
+              {faceBusy && (
+                <>
+                  <div
+                    aria-hidden="true"
+                    className="aversa-shimmer-sweep absolute inset-0 w-1/2 bg-gradient-to-r from-transparent via-[#FDF39D]/30 to-transparent pointer-events-none"
+                  />
+                  <div aria-hidden="true" className="absolute inset-x-0 top-0 bottom-0 pointer-events-none overflow-hidden">
+                    <div className="aversa-scan-laser h-full w-full">
+                      <div className="h-1 w-full bg-gradient-to-r from-transparent via-[#F5C538] to-transparent shadow-[0_0_12px_#F5C538]" />
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
+          <div className="flex-1 w-full space-y-2.5">
+            <div className="flex items-center gap-2.5">
+              {faceBusy && (
+                <span
+                  aria-hidden="true"
+                  className="h-5 w-5 rounded-full border-2 border-[#F5C538]/25 border-t-[#F5C538] animate-spin shrink-0"
+                />
+              )}
+              <span role="status" className="text-xs sm:text-sm font-bold text-[#FDF39D]">
+                {faceStatus || 'Siap memindai wajah Anda'}
+              </span>
+              {faceBusy && (
+                <span className="ml-auto font-mono text-xs font-extrabold text-[#F5C538] shrink-0">
+                  {faceProgress}%
+                </span>
+              )}
+            </div>
+
+            {faceBusy && (
+              <div className="relative h-2.5 w-full overflow-hidden rounded-full bg-[#140117] border border-[#F5C538]/30">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-[#E09D17] via-[#F5C538] to-[#FDF39D] transition-all duration-300"
+                  style={{ width: `${Math.max(8, faceProgress)}%` }}
+                />
+                <div
+                  aria-hidden="true"
+                  className="aversa-shimmer-sweep absolute inset-y-0 w-1/3 bg-gradient-to-r from-transparent via-white/35 to-transparent pointer-events-none"
+                />
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    );
   };
 
   const handleCreateDonation = async (e: React.FormEvent) => {
@@ -466,10 +549,12 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
   };
 
   const handleDownloadPhoto = async (photo: GalleryPhoto) => {
-    if (!accessToken) return;
+    if (!session && !accessToken) return;
     try {
+      const headers: Record<string, string> = {};
+      if (accessToken) headers['X-Gallery-Token'] = accessToken;
       const res = await fetch(`/api/gallery/photos/${photo.id}/download`, {
-        headers: { 'X-Gallery-Token': accessToken },
+        headers,
       });
       const data = await res.json();
       if (!res.ok || !data.success || !data.url) {
@@ -548,11 +633,35 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
               </h1>
             </div>
 
-            <div className="flex items-center gap-2.5 rounded-2xl border border-[#F5C538]/45 bg-[#310603] px-4 py-2.5">
-              <Clock className="w-4 h-4 text-[#F5C538] shrink-0" />
-              <div>
-                <div className="text-[10px] uppercase tracking-wider text-[#FDF39D]/80 font-bold">Sisa Waktu Akses</div>
-                <div className="font-mono text-base font-extrabold text-[#F5C538]">{formatCountdown(remainingSec)}</div>
+            <div className="flex flex-wrap items-center gap-2">
+              {session.unlockUrl && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(session.unlockUrl || window.location.href);
+                    onNotify('Link akses 6 jam disalin ke clipboard.');
+                  }}
+                  className="min-h-[44px] px-3.5 rounded-xl border border-[#F5C538]/45 bg-[#18021B] text-[#FDF39D] text-xs font-bold hover:bg-[#310603]"
+                >
+                  Salin Link 6 Jam
+                </button>
+              )}
+              {session.whatsappSaveUrl && (
+                <a
+                  href={session.whatsappSaveUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="min-h-[44px] px-3.5 rounded-xl border border-[#A0D9CA]/60 bg-[#18021B] text-[#A0D9CA] text-xs font-extrabold inline-flex items-center hover:bg-[#26042A]"
+                >
+                  Simpan ke WhatsApp
+                </a>
+              )}
+              <div className="flex items-center gap-2.5 rounded-2xl border border-[#F5C538]/45 bg-[#310603] px-4 py-2.5">
+                <Clock className="w-4 h-4 text-[#F5C538] shrink-0" />
+                <div>
+                  <div className="text-[10px] uppercase tracking-wider text-[#FDF39D]/80 font-bold">Sisa Waktu Akses</div>
+                  <div className="font-mono text-base font-extrabold text-[#F5C538]">{formatCountdown(remainingSec)}</div>
+                </div>
               </div>
             </div>
           </div>
@@ -933,11 +1042,7 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
               </div>
             )}
 
-            {faceStatus && (
-              <div className="rounded-xl border border-[#F5C538]/35 bg-[#18021B] p-3.5 text-xs sm:text-sm text-[#FDF39D]">
-                {faceStatus}
-              </div>
-            )}
+            {renderFaceScanFeedback()}
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#F5C538]/20">
               <span className="text-xs text-[#FFF5D6]/75">
@@ -1074,23 +1179,31 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
             </div>
           )}
 
-          {faceStatus && (
-            <div role="status" className="rounded-xl border border-[#F5C538]/40 bg-[#18021B] p-3.5 text-xs sm:text-sm font-semibold text-[#FDF39D] max-w-2xl">
-              {faceStatus}
-            </div>
-          )}
+          {renderFaceScanFeedback()}
 
           <div className="pt-2 border-t border-[#F5C538]/20 flex flex-wrap items-center justify-between gap-3">
-            <button
-              type="button"
-              onClick={() => {
-                setSkipConfirmed(false);
-                setSkipSheetOpen(true);
-              }}
-              className="min-h-[44px] text-xs sm:text-sm font-bold text-[#A0D9CA] underline hover:text-[#FDF39D] text-left"
-            >
-              Saya hanya mencari dokumentasi umum (tanpa pindai wajah) →
-            </button>
+            <div className="flex flex-wrap items-center gap-4">
+              <button
+                type="button"
+                onClick={() => {
+                  setSkipConfirmed(false);
+                  setSkipSheetOpen(true);
+                }}
+                className="min-h-[44px] text-xs sm:text-sm font-bold text-[#A0D9CA] underline hover:text-[#FDF39D] text-left"
+              >
+                Saya hanya mencari dokumentasi umum (tanpa pindai wajah) →
+              </button>
+              {publicInfo?.whatsappRecoverUrl && (
+                <a
+                  href={publicInfo.whatsappRecoverUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="min-h-[44px] inline-flex items-center text-xs sm:text-sm font-bold text-[#F5C538] underline hover:text-[#FDF39D]"
+                >
+                  Sudah donasi? Ambil ulang link via WhatsApp →
+                </a>
+              )}
+            </div>
             <span className="text-xs text-[#FFF5D6]/70">
               Minimal donasi {formatRupiah(minDonation)} • Akses {publicInfo?.accessHours || 6} jam
             </span>

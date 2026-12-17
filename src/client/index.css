@@ -646,3 +646,25 @@
 
 /* Anime.js owns these transforms; CSS must not compete with its timelines. */
 .obs-anime-props img, .obs-main-logo[data-motion-detail] { animation: none; }
+
+/* Gallery Face Recognition Scanner Laser & Shimmer */
+@keyframes aversaScanLine {
+  0%, 100% { transform: translateY(0%); opacity: 0.9; }
+  50% { transform: translateY(100%); opacity: 1; }
+}
+@keyframes aversaShimmerSweep {
+  0% { transform: translateX(-120%); }
+  100% { transform: translateX(220%); }
+}
+.aversa-scan-laser {
+  animation: aversaScanLine 2.1s ease-in-out infinite;
+}
+.aversa-shimmer-sweep {
+  animation: aversaShimmerSweep 1.6s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .aversa-scan-laser,
+  .aversa-shimmer-sweep {
+    animation: none !important;
+  }
+}

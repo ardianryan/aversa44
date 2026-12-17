@@ -339,6 +339,7 @@ export interface GalleryPublicInfo {
   subtitle: string;
   paymentMode: 'QBIZ_QRIS' | 'STATIC_QRIS_FALLBACK';
   s3Configured: boolean;
+  whatsappRecoverUrl?: string;
 }
 
 export interface GallerySessionInfo {
@@ -347,6 +348,8 @@ export interface GallerySessionInfo {
   donationCode: string;
   expiresAt: string;
   remainingSec: number;
+  unlockUrl?: string;
+  whatsappSaveUrl?: string;
   albums: GalleryAlbum[];
   totalPhotos: number;
   indexedPhotos: number;

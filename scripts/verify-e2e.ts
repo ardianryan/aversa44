@@ -872,10 +872,19 @@ async function run() {
   const statusGalRes = await fetch(`${BASE}/api/gallery/donations/${donJson.donation.donation_code}/status`);
   const statusGalJson = await statusGalRes.json();
   const galToken = statusGalJson.accessToken;
+  const galCookie = statusGalRes.headers.get('set-cookie')?.split(';')[0] || '';
   assert(
-    statusGalRes.status === 200 && statusGalJson.status === 'PAID' && /^[a-f0-9]{64}$/i.test(galToken),
-    'Settled gallery donation issues 6-hour cryptographically signed token'
+    statusGalRes.status === 200 &&
+      statusGalJson.status === 'PAID' &&
+      /^[a-f0-9]{64}$/i.test(galToken) &&
+      galCookie.startsWith('aversa44_gallery_access='),
+    'Settled gallery donation issues 6-hour token and sets HttpOnly gallery cookie'
   );
+
+  const cookieSessionRes = await fetch(`${BASE}/api/gallery/session`, {
+    headers: { Cookie: galCookie },
+  });
+  assert(cookieSessionRes.status === 200, 'Gallery session auto-unlocks from HttpOnly cookie without URL token');
 
   const okSessionRes = await fetch(`${BASE}/api/gallery/session`, {
     headers: { 'X-Gallery-Token': galToken },

@@ -4,6 +4,12 @@ Notable changes are recorded here. Version numbers follow Semantic Versioning.
 
 ## Unreleased
 
+## 0.5.1 - 2026-12-17
+
+- Gallery UX & Anti-Spam WhatsApp Opt-In (`/galeri`, `/foto`):
+  - Add gold spinner, real phased download/scan progress bar (`18%` -> `100%`), and GPU-accelerated laser/shimmer scanner overlay on selfie preview (`faceRecognition.ts`, `GalleryGatewaySection.tsx`, `index.css`, respecting `prefers-reduced-motion`).
+  - Replace unsolicited outbound WhatsApp messages on payment settlement with automatic 6-hour `HttpOnly` cookie persistence (`aversa44_gallery_access`), one-click **Salin Link 6 Jam**, and opt-in **Simpan ke WhatsApp** / recovery (`GALERI AVERSA [GAL44-...]`) so users message the bot first.
+
 ## 0.5.0 - 2026-12-17
 
 - Gateway Galeri Foto Donasi 6 Jam (`/galeri`, `/foto`) & Panel S3 (`/office/galeri`):
