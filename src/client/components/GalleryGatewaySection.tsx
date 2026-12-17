@@ -1094,13 +1094,15 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
         <div className="max-w-3xl space-y-4">
           <div className="inline-flex items-center gap-2 rounded-full border border-[#F5C538]/45 bg-[#310603] px-3.5 py-1.5 text-xs font-extrabold text-[#F5C538]">
             <Heart className="w-3.5 h-3.5" />
-            <span>Galeri Dokumentasi Resmi AVERSA 44 x SinemaTIK</span>
+            <span>Dikelola Ekstrakurikuler SinemaTIK • Official Media Partner AVERSA 44</span>
           </div>
           <h1 className="font-theatrical text-3xl sm:text-4xl lg:text-5xl font-extrabold text-[#F7D160] leading-tight">
             {publicInfo?.headline || 'Galeri Dokumentasi Resmi AVERSA 44'}
           </h1>
           <p className="text-sm sm:text-base text-[#FFF5D6]/90 leading-relaxed">
-            Pastikan foto Anda tersedia di arsip sebelum berdonasi. Pindai wajah Anda terlebih dahulu, lalu buka akses penuh dan unduhan HD selama {publicInfo?.accessHours || 6} jam melalui WhatsApp.
+            Seluruh arsip foto dan pengelolaan apresiasi donasi pada halaman ini berada di bawah{' '}
+            <strong className="text-[#FDF39D]">Ekstrakurikuler SinemaTIK</strong> selaku{' '}
+            <strong className="text-[#FDF39D]">Official Media Partner AVERSA 44</strong>. Pastikan foto Anda tersedia di arsip terlebih dahulu sebelum berdonasi, lalu buka akses penuh dan unduhan HD selama {publicInfo?.accessHours || 6} jam melalui WhatsApp.
           </p>
 
           {/* Transparency & Appreciation Notice: 100% Voluntary for Ekskul SinemaTIK */}
