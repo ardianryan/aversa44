@@ -71,7 +71,18 @@ export async function verifyTurnstile(token: unknown, action: string, hostname: 
       signal: AbortSignal.timeout(10000),
     });
     if (!response.ok) return false;
-    const data = await response.json() as { success?: boolean; action?: string; hostname?: string };
-    return data.success === true && data.action === action && data.hostname?.toLowerCase() === hostname.toLowerCase();
+    const data = await response.json() as { success?: boolean; action?: string; hostname?: string; 'error-codes'?: string[] };
+    const ok = data.success === true && data.action === action && data.hostname?.toLowerCase() === hostname.toLowerCase();
+    if (!ok) {
+      console.warn('[turnstile] verify failed', {
+        success: data.success,
+        gotAction: data.action,
+        expectedAction: action,
+        gotHost: data.hostname,
+        expectedHost: hostname,
+        errorCodes: data['error-codes'],
+      });
+    }
+    return ok;
   } catch { return false; }
 }

@@ -717,6 +717,7 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
       });
       const data = await res.json();
       if (!res.ok || !data.success) {
+        setTurnstileToken('');
         setTurnstileReset((n) => n + 1);
         throw new Error(data.error || 'Gagal membuat tagihan donasi QRIS.');
       }
@@ -1330,6 +1331,8 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
     setQrisDataUrl(null);
     setDonateError('');
     setSincereConsent(false);
+    setTurnstileToken('');
+    setTurnstileReset((n) => n + 1);
     setDonateOpen(true);
   };
 
@@ -1898,6 +1901,12 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
               </span>
             </label>
 
+            {donateError && (
+              <div role="alert" className="rounded-xl border border-[#F5B8CB]/50 bg-[#7D1B05]/40 p-3 text-xs font-bold text-[#FFF5D6]">
+                {donateError}
+              </div>
+            )}
+
             <button
               type="submit"
               disabled={creatingDonation || !sincereConsent}
@@ -1922,8 +1931,18 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
               </div>
 
               {qrisDataUrl && (
-                <div className="inline-block rounded-2xl bg-[#FFF5D6] p-3 shadow-xl">
-                  <img src={qrisDataUrl} alt="QRIS Donasi Galeri" className="w-56 h-56 object-contain" />
+                <div className="flex flex-col items-center gap-2.5">
+                  <div className="inline-block rounded-2xl bg-[#FFF5D6] p-3 shadow-xl">
+                    <img src={qrisDataUrl} alt="QRIS Donasi Galeri" className="w-56 h-56 object-contain" />
+                  </div>
+                  <a
+                    href={qrisDataUrl}
+                    download={`QRIS-${activeDonation.donation_code}.png`}
+                    className="min-h-[40px] px-4 rounded-xl border border-[#F5C538]/55 bg-[#310603] hover:bg-[#F5C538] hover:text-[#310603] text-xs font-extrabold text-[#FDF39D] inline-flex items-center gap-1.5 transition-colors"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Simpan / Unduh Gambar QRIS</span>
+                  </a>
                 </div>
               )}
 
