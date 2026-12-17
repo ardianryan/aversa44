@@ -109,6 +109,8 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
   const [faceProgress, setFaceProgress] = useState(0);
   const [selfiePreviewUrl, setSelfiePreviewUrl] = useState('');
   const [cameraActive, setCameraActive] = useState(false);
+  const [frontFlashEnabled, setFrontFlashEnabled] = useState(true);
+  const [flashActive, setFlashActive] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
 
@@ -425,9 +427,13 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
     reader.readAsDataURL(file);
   };
 
-  const handleCaptureCamera = () => {
+  const handleCaptureCamera = async () => {
     if (!videoRef.current) return;
     const v = videoRef.current;
+    if (frontFlashEnabled) {
+      setFlashActive(true);
+      await new Promise((r) => window.setTimeout(r, 380));
+    }
     let frameUrl = '';
     try {
       const c = document.createElement('canvas');
@@ -435,12 +441,63 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
       c.height = v.videoHeight || 480;
       const ctx = c.getContext('2d');
       if (ctx) {
+        ctx.translate(c.width, 0);
+        ctx.scale(-1, 1);
         ctx.drawImage(v, 0, 0, c.width, c.height);
         frameUrl = c.toDataURL('image/jpeg', 0.82);
       }
-    } catch {}
+    } catch {} finally {
+      if (frontFlashEnabled) setFlashActive(false);
+    }
     void runFaceSearchOnSource(v, frameUrl || undefined);
   };
+
+  const renderCameraScannerBox = (containerClass = 'space-y-3 rounded-2xl border border-[#F5C538]/40 bg-[#140117] p-3') => (
+    <div className={containerClass}>
+      {flashActive && (
+        <div
+          aria-hidden="true"
+          className="fixed inset-0 z-[9999] bg-[#FFF5D6] pointer-events-none transition-opacity duration-150"
+        />
+      )}
+      <div className="relative overflow-hidden rounded-xl bg-[#0D010F] aspect-[3/4] sm:aspect-[4/3] max-h-80 w-full">
+        <video
+          ref={videoRef}
+          autoPlay
+          playsInline
+          muted
+          className="w-full h-full object-cover scale-x-[-1]"
+        />
+        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center p-3">
+          <div className="w-40 h-52 sm:w-44 sm:h-56 rounded-[999px] border-2 border-dashed border-[#F5C538]/90 shadow-[0_0_0_9999px_rgba(13,1,15,0.42)]" />
+          <div className="mt-2.5 rounded-full border border-[#F5C538]/50 bg-[#18021B]/90 px-3 py-1 text-[11px] font-bold text-[#FDF39D] text-center">
+            Posisikan wajah di dalam oval • Hadap depan
+          </div>
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={() => setFrontFlashEnabled((prev) => !prev)}
+          className={`min-h-[44px] px-3.5 rounded-xl border text-xs font-extrabold transition-colors ${
+            frontFlashEnabled
+              ? 'border-[#F5C538] bg-[#310603] text-[#FDF39D]'
+              : 'border-[#F5C538]/30 bg-[#18021B] text-[#FFF5D6]/75'
+          }`}
+        >
+          {frontFlashEnabled ? 'Flash Layar: Aktif' : 'Flash Layar: Nonaktif'}
+        </button>
+        <button
+          type="button"
+          disabled={faceBusy}
+          onClick={() => void handleCaptureCamera()}
+          className="flex-1 min-h-[44px] px-4 rounded-xl bg-[#F5C538] text-[#310603] text-sm font-extrabold disabled:opacity-50"
+        >
+          {faceBusy ? 'Memindai Wajah...' : 'Pindai Wajah dari Kamera'}
+        </button>
+      </div>
+    </div>
+  );
 
   const renderFaceScanFeedback = () => {
     if (!faceBusy && !faceStatus && !selfiePreviewUrl) return null;
@@ -1039,19 +1096,7 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
               </button>
             </div>
 
-            {cameraActive && (
-              <div className="space-y-3 rounded-2xl border border-[#F5C538]/40 bg-[#140117] p-3">
-                <video ref={videoRef} autoPlay playsInline muted className="w-full max-h-64 rounded-xl object-cover bg-[#0D010F]" />
-                <button
-                  type="button"
-                  disabled={faceBusy}
-                  onClick={handleCaptureCamera}
-                  className="w-full min-h-[44px] rounded-xl bg-[#F5C538] text-[#310603] text-sm font-extrabold disabled:opacity-50"
-                >
-                  {faceBusy ? 'Memindai Wajah...' : 'Pindai Wajah dari Kamera'}
-                </button>
-              </div>
-            )}
+            {cameraActive && renderCameraScannerBox('space-y-3 rounded-2xl border border-[#F5C538]/40 bg-[#140117] p-3')}
 
             {renderFaceScanFeedback()}
 
@@ -1190,19 +1235,7 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
             </button>
           </div>
 
-          {cameraActive && (
-            <div className="max-w-md space-y-3 rounded-2xl border border-[#F5C538]/40 bg-[#140117] p-4">
-              <video ref={videoRef} autoPlay playsInline muted className="w-full max-h-64 rounded-xl object-cover bg-[#0D010F]" />
-              <button
-                type="button"
-                disabled={faceBusy}
-                onClick={handleCaptureCamera}
-                className="w-full min-h-[44px] rounded-xl bg-[#F5C538] text-[#310603] text-sm font-extrabold disabled:opacity-50"
-              >
-                {faceBusy ? 'Memindai Wajah...' : 'Pindai Wajah dari Kamera'}
-              </button>
-            </div>
-          )}
+          {cameraActive && renderCameraScannerBox('max-w-md space-y-3 rounded-2xl border border-[#F5C538]/40 bg-[#140117] p-4')}
 
           {renderFaceScanFeedback()}
 
