@@ -33,17 +33,41 @@ function decodeXmlEntities(str: string): string {
     .replace(/&apos;/g, "'");
 }
 
-function getS3EnvConfig() {
-  const endpoint = (process.env.S3_ENDPOINT || '').trim().replace(/\/+$/, '');
-  const bucket = (process.env.S3_BUCKET || '').trim();
-  const accessKeyId = (process.env.S3_ACCESS_KEY_ID || '').trim();
-  const secretAccessKey = (process.env.S3_SECRET_ACCESS_KEY || '').trim();
-  const region = (process.env.S3_REGION || 'auto').trim();
-  const pathStyle = (process.env.S3_PATH_STYLE || 'true').trim().toLowerCase() !== 'false';
+function getS3EnvConfig(forGallery = false) {
+  const useGalleryVars =
+    forGallery &&
+    Boolean(
+      process.env.GALLERY_S3_ENDPOINT?.trim() &&
+        process.env.GALLERY_S3_BUCKET?.trim() &&
+        process.env.GALLERY_S3_ACCESS_KEY_ID?.trim() &&
+        process.env.GALLERY_S3_SECRET_ACCESS_KEY?.trim(),
+    );
+
+  const endpoint = ((useGalleryVars ? process.env.GALLERY_S3_ENDPOINT : process.env.S3_ENDPOINT) || '')
+    .trim()
+    .replace(/\/+$/, '');
+  const bucket = ((useGalleryVars ? process.env.GALLERY_S3_BUCKET : process.env.S3_BUCKET) || '').trim();
+  const accessKeyId = ((useGalleryVars ? process.env.GALLERY_S3_ACCESS_KEY_ID : process.env.S3_ACCESS_KEY_ID) || '').trim();
+  const secretAccessKey = (
+    (useGalleryVars ? process.env.GALLERY_S3_SECRET_ACCESS_KEY : process.env.S3_SECRET_ACCESS_KEY) || ''
+  ).trim();
+  const region = ((useGalleryVars ? process.env.GALLERY_S3_REGION : process.env.S3_REGION) || 'auto').trim();
+  const pathStyleRaw = (useGalleryVars ? process.env.GALLERY_S3_PATH_STYLE : process.env.S3_PATH_STYLE) || 'true';
+  const pathStyle = pathStyleRaw.trim().toLowerCase() !== 'false';
   if (!endpoint || !bucket || !accessKeyId || !secretAccessKey) {
     throw new Error('Konfigurasi penyimpanan S3 belum lengkap.');
   }
   return { endpoint, endpointUrl: new URL(endpoint), bucket, accessKeyId, secretAccessKey, region, pathStyle };
+}
+
+export function isGalleryS3Configured(): boolean {
+  const hasGallery = Boolean(
+    process.env.GALLERY_S3_ENDPOINT?.trim() &&
+      process.env.GALLERY_S3_BUCKET?.trim() &&
+      process.env.GALLERY_S3_ACCESS_KEY_ID?.trim() &&
+      process.env.GALLERY_S3_SECRET_ACCESS_KEY?.trim(),
+  );
+  return hasGallery || isS3Configured();
 }
 
 function computeSigV4Signature(secretAccessKey: string, dateStamp: string, region: string, stringToSign: string): string {
@@ -100,7 +124,7 @@ export async function uploadGalleryPhotoToS3(
   contentType: string,
 ): Promise<S3UploadResult> {
   const cleanKey = fullObjectKey.replace(/^\/+/, '');
-  return putObjectToS3Key(buffer, cleanKey, contentType, 'private');
+  return putObjectToS3Key(buffer, cleanKey, contentType, 'private', true);
 }
 
 async function uploadBufferToS3Folder(
@@ -112,7 +136,7 @@ async function uploadBufferToS3Folder(
   const rawPrefix = (process.env.S3_PREFIX || 'aversa-media').trim().replace(/^\/+|\/+$/g, '');
   const basePrefix = rawPrefix.replace(/\/payments$/i, '');
   const objectKey = basePrefix ? `${basePrefix}/${folder}/${filename}` : `${folder}/${filename}`;
-  return putObjectToS3Key(buffer, objectKey, contentType, 'public-read');
+  return putObjectToS3Key(buffer, objectKey, contentType, 'public-read', false);
 }
 
 async function putObjectToS3Key(
@@ -120,8 +144,9 @@ async function putObjectToS3Key(
   objectKey: string,
   contentType: string,
   acl: 'public-read' | 'private',
+  forGallery = false,
 ): Promise<S3UploadResult> {
-  const { endpointUrl, bucket, accessKeyId, secretAccessKey, region, pathStyle } = getS3EnvConfig();
+  const { endpointUrl, bucket, accessKeyId, secretAccessKey, region, pathStyle } = getS3EnvConfig(forGallery);
 
   const now = new Date();
   const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, '');
@@ -133,13 +158,16 @@ async function putObjectToS3Key(
   const canonicalUri = pathStyle ? `/${encodeURIComponent(bucket)}/${encodedKey}` : `/${encodedKey}`;
   const requestUrl = `${endpointUrl.protocol}//${host}${canonicalUri}`;
 
+  const includeAcl = !(forGallery && acl === 'private');
   const canonicalHeaders =
     `content-type:${contentType}\n` +
     `host:${host}\n` +
-    `x-amz-acl:${acl}\n` +
+    (includeAcl ? `x-amz-acl:${acl}\n` : '') +
     `x-amz-content-sha256:${payloadHash}\n` +
     `x-amz-date:${amzDate}\n`;
-  const signedHeaders = 'content-type;host;x-amz-acl;x-amz-content-sha256;x-amz-date';
+  const signedHeaders = includeAcl
+    ? 'content-type;host;x-amz-acl;x-amz-content-sha256;x-amz-date'
+    : 'content-type;host;x-amz-content-sha256;x-amz-date';
 
   const canonicalRequest = [
     'PUT',
@@ -164,15 +192,17 @@ async function putObjectToS3Key(
     `AWS4-HMAC-SHA256 Credential=${accessKeyId}/${credentialScope}, ` +
     `SignedHeaders=${signedHeaders}, Signature=${signature}`;
 
+  const headers: Record<string, string> = {
+    'Content-Type': contentType,
+    'x-amz-content-sha256': payloadHash,
+    'x-amz-date': amzDate,
+    Authorization: authorization,
+  };
+  if (includeAcl) headers['x-amz-acl'] = acl;
+
   const res = await fetch(requestUrl, {
     method: 'PUT',
-    headers: {
-      'Content-Type': contentType,
-      'x-amz-acl': acl,
-      'x-amz-content-sha256': payloadHash,
-      'x-amz-date': amzDate,
-      Authorization: authorization,
-    },
+    headers,
     body: new Uint8Array(buffer),
     signal: AbortSignal.timeout(20000),
   });
@@ -196,16 +226,14 @@ async function putObjectToS3Key(
   return { key: objectKey, url: publicUrl };
 }
 
-export async function deleteObjectFromS3(objectKey: string): Promise<void> {
-  const endpoint = (process.env.S3_ENDPOINT || '').trim().replace(/\/+$/, '');
-  const bucket = (process.env.S3_BUCKET || '').trim();
-  const accessKeyId = (process.env.S3_ACCESS_KEY_ID || '').trim();
-  const secretAccessKey = (process.env.S3_SECRET_ACCESS_KEY || '').trim();
-  const region = (process.env.S3_REGION || 'auto').trim();
-  const pathStyle = (process.env.S3_PATH_STYLE || 'true').trim().toLowerCase() !== 'false';
-  if (!endpoint || !bucket || !accessKeyId || !secretAccessKey || !objectKey) return;
-
-  const endpointUrl = new URL(endpoint);
+export async function deleteObjectFromS3(objectKey: string, forGallery = false): Promise<void> {
+  if (!objectKey) return;
+  let endpointUrl: URL, bucket: string, accessKeyId: string, secretAccessKey: string, region: string, pathStyle: boolean;
+  try {
+    ({ endpointUrl, bucket, accessKeyId, secretAccessKey, region, pathStyle } = getS3EnvConfig(forGallery));
+  } catch {
+    return;
+  }
   const now = new Date();
   const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, '');
   const dateStamp = amzDate.slice(0, 8);
@@ -255,7 +283,7 @@ export interface ListedS3Object {
  * Lists all objects under a given S3 prefix using ListObjectsV2 pagination.
  */
 export async function listS3ObjectsByPrefix(prefix: string): Promise<ListedS3Object[]> {
-  const { endpointUrl, bucket, accessKeyId, secretAccessKey, region, pathStyle } = getS3EnvConfig();
+  const { endpointUrl, bucket, accessKeyId, secretAccessKey, region, pathStyle } = getS3EnvConfig(true);
   const normalizedPrefix = prefix.trim().replace(/^\/+/, '');
   const host = pathStyle ? endpointUrl.host : `${bucket}.${endpointUrl.host}`;
   const canonicalUri = pathStyle ? `/${encodeURIComponent(bucket)}` : '/';
@@ -345,7 +373,7 @@ export function createS3PresignedGetUrl(
   expiresInSec = 600,
   downloadFilename?: string,
 ): string {
-  const { endpointUrl, bucket, accessKeyId, secretAccessKey, region, pathStyle } = getS3EnvConfig();
+  const { endpointUrl, bucket, accessKeyId, secretAccessKey, region, pathStyle } = getS3EnvConfig(true);
   const cleanKey = objectKey.replace(/^\/+/, '');
   const encodedKey = encodeS3Path(cleanKey);
   const host = pathStyle ? endpointUrl.host : `${bucket}.${endpointUrl.host}`;

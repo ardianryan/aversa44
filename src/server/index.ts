@@ -6,6 +6,7 @@ import { buildEyeCheckWorkbookBuffer } from './eye-check-excel.ts';
 import {
   createS3PresignedGetUrl,
   deleteObjectFromS3,
+  isGalleryS3Configured,
   isS3Configured,
   listS3ObjectsByPrefix,
   uploadGalleryPhotoToS3,
@@ -3428,10 +3429,13 @@ app.delete('/api/admin/media/outputs/:id', async (c) => {
 async function getGalleryConfig(db: { query: (sql: string, params?: any[]) => Promise<any> }) {
   const res = await db.query('SELECT value_json FROM site_settings WHERE key = $1', ['gallery_config']);
   const raw = res.rows[0]?.value_json || {};
+  const envPrefix = (process.env.GALLERY_S3_PREFIX || '').trim().replace(/^\/+|\/+$/g, '');
+  const dbPrefix = String(raw.s3Prefix || 'aversa-media/galeri').trim().replace(/^\/+|\/+$/g, '');
+  const s3Prefix = envPrefix && dbPrefix === 'aversa-media/galeri' ? envPrefix : dbPrefix;
   return {
     minDonation: Math.max(1000, Number(raw.minDonation) || 5000),
     accessHours: Math.max(1, Math.min(48, Number(raw.accessHours) || 6)),
-    s3Prefix: String(raw.s3Prefix || 'aversa-media/galeri').trim().replace(/^\/+|\/+$/g, ''),
+    s3Prefix,
     headline: String(raw.headline || 'Galeri Dokumentasi Resmi AVERSA 44').trim(),
     subtitle: String(
       raw.subtitle ||
@@ -3570,7 +3574,7 @@ app.get('/api/gallery/public-info', async (c) => {
     headline: cfg.headline,
     subtitle: cfg.subtitle,
     paymentMode,
-    s3Configured: isS3Configured(),
+    s3Configured: isGalleryS3Configured(),
     whatsappRecoverUrl: buildGalleryWhatsappLink('GALERI AVERSA'),
   });
 });
@@ -3642,7 +3646,7 @@ function resolveGalleryPhotoUrls(s3Key: string, filename: string, expiresInSec =
     const localUrl = `/uploads/gallery/${encodeURIComponent(path.basename(s3Key.slice(6)))}`;
     return { previewUrl: localUrl, downloadUrl: localUrl };
   }
-  if (isS3Configured()) {
+  if (isGalleryS3Configured()) {
     return {
       previewUrl: createS3PresignedGetUrl(s3Key, expiresInSec),
       downloadUrl: createS3PresignedGetUrl(s3Key, expiresInSec, filename),
@@ -3661,8 +3665,8 @@ async function deleteGalleryStoredObject(s3Key: string) {
     }
     return;
   }
-  if (isS3Configured()) {
-    await deleteObjectFromS3(s3Key);
+  if (isGalleryS3Configured()) {
+    await deleteObjectFromS3(s3Key, true);
   }
 }
 
@@ -4182,7 +4186,7 @@ app.get('/api/admin/gallery/overview', async (c) => {
   return c.json({
     success: true,
     settings: cfg,
-    s3Configured: isS3Configured(),
+    s3Configured: isGalleryS3Configured(),
     albums: albumsRes.rows,
     photos,
     donations: donationsRes.rows,
@@ -4227,7 +4231,7 @@ app.put('/api/admin/gallery/settings', async (c) => {
 app.post('/api/admin/gallery/sync-s3', async (c) => {
   const auth = requireRoles(c, ['ADMIN', 'MEDIA']);
   if (auth instanceof Response) return auth;
-  if (!isS3Configured()) {
+  if (!isGalleryS3Configured()) {
     if (process.env.NODE_ENV === 'production') {
       return c.json({ success: false, error: 'Konfigurasi S3 belum lengkap di environment.' }, 503);
     }
@@ -4377,7 +4381,7 @@ app.post('/api/admin/gallery/upload', async (c) => {
     const uniqueName = `${cleanOrig}-${Date.now()}-${crypto.randomBytes(3).toString('hex')}.${ext}`;
     const subFolder = album.s3_subpath ? album.s3_subpath.replace(/^\/+|\/+$/g, '') : album.slug;
     let storedKey = `${cfg.s3Prefix}/${subFolder}/${uniqueName}`;
-    if (isS3Configured()) {
+    if (isGalleryS3Configured()) {
       await uploadGalleryPhotoToS3(buf, storedKey, mime);
     } else {
       const localDir = path.resolve(process.cwd(), 'public', 'uploads', 'gallery');
@@ -4439,7 +4443,7 @@ app.get('/api/admin/gallery/photo-proxy/:id', async (c) => {
   const res = await pool.query('SELECT s3_key, mime_type FROM gallery_photos WHERE id = $1', [id]);
   const photo = res.rows[0];
   if (!photo) return c.notFound();
-  if (!isS3Configured()) return c.json({ success: false, error: 'S3 belum terkonfigurasi.' }, 503);
+  if (!isGalleryS3Configured()) return c.json({ success: false, error: 'S3 belum terkonfigurasi.' }, 503);
 
   const signedUrl = createS3PresignedGetUrl(photo.s3_key, 300);
   const upstream = await fetch(signedUrl, { signal: AbortSignal.timeout(15000) });
