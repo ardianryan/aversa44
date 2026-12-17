@@ -31,6 +31,7 @@ import { z } from 'zod';
 import QRCode from 'qrcode';
 import { initDatabase, pool } from './db.ts';
 import {
+  computeTicketHmac,
   signQrPayload,
   verifyQrPayload,
   hashPassword,
@@ -1360,6 +1361,13 @@ app.post('/api/orders/:orderCode/simulate-qbiz-webhook', async (c) => {
 
 app.post('/api/webhooks/qbiz', async (c) => {
   if (!qrisEnabled) return c.json({ success: false }, 503);
+  if (
+    process.env.NODE_ENV === 'production' &&
+    !localBypass &&
+    (!process.env.QBIZ_WEBHOOK_SECRET || /local_test_only_/i.test(process.env.QBIZ_WEBHOOK_SECRET))
+  ) {
+    return c.json({ success: false, error: 'Webhook secret not configured' }, 503);
+  }
   const rawBody = await c.req.text();
   const signature = c.req.header('X-QBiz-Signature') || c.req.header('x-qbiz-signature') || '';
   const timestamp = c.req.header('X-QBiz-Timestamp') || c.req.header('x-qbiz-timestamp');
@@ -2198,10 +2206,7 @@ app.get('/api/eye-checks/export-download', async (c) => {
   const parts = rawToken.split('.');
   if (parts.length !== 2) return c.json({ success: false, error: 'Tautan unduhan tidak valid.' }, 401);
   const [payloadB64, sigB64] = parts;
-  const expectedSig = crypto
-    .createHmac('sha256', process.env.TICKET_HMAC_SECRET || 'local_dev_hmac_secret')
-    .update(payloadB64)
-    .digest('base64url');
+  const expectedSig = computeTicketHmac(payloadB64, 'base64url');
   const a = Buffer.from(sigB64);
   const b = Buffer.from(expectedSig);
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
@@ -3690,8 +3695,7 @@ async function deleteGalleryStoredObject(s3Key: string) {
 }
 
 function signGalleryTeaserProxy(photoId: number, expSec: number): string {
-  const secret = process.env.TICKET_HMAC_SECRET || 'local_dev_hmac_secret';
-  return crypto.createHmac('sha256', secret).update(`gal-teaser:${photoId}:${expSec}`).digest('hex');
+  return computeTicketHmac(`gal-teaser:${photoId}:${expSec}`, 'hex');
 }
 
 function verifyGalleryTeaserProxy(photoId: number, expSec: number, sig: string): boolean {
@@ -3746,8 +3750,8 @@ app.post('/api/gallery/public-face-search', async (c) => {
       albumId: m.albumId,
       albumName: m.albumName,
       similarityPct: m.similarityPct,
-      teaserUrl: hasLocalThumb ? proxyUrl : m.s3Key ? resolveGalleryPhotoUrls(m.s3Key, 'teaser.jpg', 120).previewUrl : '',
-      ...(idx === 0 && proxyUrl ? { watermarkedProxyUrl: proxyUrl } : {}),
+      teaserUrl: hasLocalThumb ? proxyUrl : '',
+      ...(idx === 0 && hasLocalThumb && proxyUrl ? { watermarkedProxyUrl: proxyUrl } : {}),
     };
   });
 
@@ -3799,18 +3803,7 @@ app.get('/api/gallery/teaser-proxy/:id', async (c) => {
     });
   }
 
-  if (!isGalleryS3Configured()) return c.json({ success: false, error: 'S3 belum terkonfigurasi.' }, 503);
-  const signedUrl = createS3PresignedGetUrl(photo.s3_key, 60);
-  const upstream = await fetch(signedUrl, { signal: AbortSignal.timeout(15000) });
-  if (!upstream.ok) return c.json({ success: false, error: 'Gagal mengambil pratinjau dari S3.' }, 502);
-  const contentType = upstream.headers.get('content-type') || photo.mime_type || 'image/jpeg';
-  return new Response(upstream.body, {
-    status: 200,
-    headers: {
-      'Content-Type': contentType,
-      'Cache-Control': 'private, max-age=120',
-    },
-  });
+  return c.json({ success: false, error: 'Pratinjau thumbnail belum tersedia.' }, 404);
 });
 
 app.post('/api/gallery/donations', async (c) => {
@@ -3843,7 +3836,7 @@ app.post('/api/gallery/donations', async (c) => {
     return c.json({ success: false, error: 'Pembayaran QRIS donasi belum tersedia saat ini.' }, 503);
   }
 
-  const donationCode = `GAL44-${new Date().toISOString().slice(2, 10).replace(/-/g, '')}-${Math.floor(1000 + Math.random() * 9000)}`;
+  const donationCode = `GAL44-${new Date().toISOString().slice(2, 10).replace(/-/g, '')}-${crypto.randomBytes(5).toString('hex').toUpperCase()}`;
   const usedRes = await pool.query(
     `SELECT total_amount FROM gallery_donations WHERE payment_status = 'PENDING' AND created_at > NOW() - INTERVAL '1 hour'`
   );
@@ -3973,6 +3966,15 @@ app.post('/api/gallery/donations/:code/upload-proof', async (c) => {
 });
 
 app.get('/api/gallery/donations/:code/status', async (c) => {
+  const ip = String((c as any).get('clientIp') || 'unknown');
+  const now = Date.now();
+  const key = `gal-status:${ip}`;
+  const old = buckets.get(key);
+  if (!old || old.until <= now) {
+    buckets.set(key, { count: 1, until: now + 60000 });
+  } else if (++old.count > 60) {
+    return c.json({ success: false, error: 'Terlalu banyak permintaan status. Coba lagi sebentar.' }, 429);
+  }
   const code = c.req.param('code').trim().toUpperCase();
   const res = await pool.query('SELECT * FROM gallery_donations WHERE donation_code = $1', [code]);
   let row = res.rows[0];
@@ -4288,7 +4290,8 @@ app.get('/api/admin/gallery/overview', async (c) => {
     `),
     pool.query(`
       SELECT id, donation_code, donor_name, donor_phone, amount_base, unique_code, total_amount,
-             payment_method, payment_status, payment_proof_url, access_expires_at, wa_sent_at, paid_at, created_at
+             payment_method, payment_status, qbiz_invoice_id, qbiz_mode, payment_proof_url,
+             access_token_plain, access_expires_at, wa_sent_at, paid_at, created_at
       FROM gallery_donations
       ORDER BY created_at DESC, id DESC
       LIMIT 60
@@ -4329,6 +4332,96 @@ app.get('/api/admin/gallery/overview', async (c) => {
       totalRevenue: auth.role === 'ADMIN' ? Number(stats.total_revenue || 0) : null,
     },
   });
+});
+
+app.post('/api/admin/gallery/donations/:code/confirm', async (c) => {
+  const auth = requireRoles(c, ['ADMIN', 'CASHIER', 'MEDIA']);
+  if (auth instanceof Response) return auth;
+  const code = c.req.param('code').trim().toUpperCase();
+  const dbClient = await pool.connect();
+  try {
+    await dbClient.query('BEGIN');
+    const curRes = await dbClient.query('SELECT * FROM gallery_donations WHERE donation_code = $1 FOR UPDATE', [code]);
+    const row = curRes.rows[0];
+    if (!row) {
+      await dbClient.query('ROLLBACK');
+      return c.json({ success: false, error: 'Donasi galeri tidak ditemukan.' }, 404);
+    }
+    const settled = await settleGalleryDonation(dbClient, row.id);
+    await dbClient.query('COMMIT');
+    return c.json({
+      success: true,
+      donationCode: settled.row.donation_code,
+      status: settled.row.payment_status,
+      unlockUrl: `${PUBLIC_SITE_URL}/galeri?token=${settled.rawToken}`,
+    });
+  } catch (err: any) {
+    await dbClient.query('ROLLBACK').catch(() => {});
+    return c.json({ success: false, error: err?.message || 'Gagal mengesahkan donasi.' }, 500);
+  } finally {
+    dbClient.release();
+  }
+});
+
+app.post('/api/admin/gallery/donations/:code/reject', async (c) => {
+  const auth = requireRoles(c, ['ADMIN', 'CASHIER', 'MEDIA']);
+  if (auth instanceof Response) return auth;
+  const code = c.req.param('code').trim().toUpperCase();
+  const curRes = await pool.query('SELECT id, payment_status FROM gallery_donations WHERE donation_code = $1', [code]);
+  const row = curRes.rows[0];
+  if (!row) return c.json({ success: false, error: 'Donasi galeri tidak ditemukan.' }, 404);
+  if (row.payment_status === 'PAID') {
+    return c.json({ success: false, error: 'Donasi sudah berstatus PAID dan tidak bisa ditolak.' }, 409);
+  }
+  await pool.query(`UPDATE gallery_donations SET payment_status = 'REJECTED' WHERE id = $1`, [row.id]);
+  return c.json({ success: true, donationCode: code, status: 'REJECTED' });
+});
+
+app.post('/api/admin/gallery/donations/:code/check-qbiz', async (c) => {
+  const auth = requireRoles(c, ['ADMIN', 'CASHIER', 'MEDIA']);
+  if (auth instanceof Response) return auth;
+  const code = c.req.param('code').trim().toUpperCase();
+  const res = await pool.query('SELECT * FROM gallery_donations WHERE donation_code = $1', [code]);
+  const row = res.rows[0];
+  if (!row) return c.json({ success: false, error: 'Donasi galeri tidak ditemukan.' }, 404);
+  if (row.payment_status === 'PAID') {
+    return c.json({
+      success: true,
+      status: 'PAID',
+      synced: false,
+      unlockUrl: row.access_token_plain ? `${PUBLIC_SITE_URL}/galeri?token=${row.access_token_plain}` : null,
+    });
+  }
+  if (!row.qbiz_invoice_id) {
+    return c.json({ success: false, error: 'Transaksi ini tidak memiliki ID invoice QBiz.' }, 400);
+  }
+  try {
+    const qbiz = new QBizClient({
+      apiKey: process.env.QBIZ_API_KEY || 'local_test_only_qbiz_api_key_not_for_production',
+      baseUrl: process.env.QBIZ_BASE_URL || 'http://localhost:8000',
+    });
+    const st = await qbiz.getInvoiceStatus(row.qbiz_invoice_id);
+    if (st.status === 'PAID' && (st.totalAmount == null || Number(st.totalAmount) === Number(row.total_amount))) {
+      const dbClient = await pool.connect();
+      try {
+        await dbClient.query('BEGIN');
+        const settled = await settleGalleryDonation(dbClient, row.id);
+        await dbClient.query('COMMIT');
+        return c.json({
+          success: true,
+          status: 'PAID',
+          qbizStatus: st.status,
+          synced: true,
+          unlockUrl: `${PUBLIC_SITE_URL}/galeri?token=${settled.rawToken}`,
+        });
+      } finally {
+        dbClient.release();
+      }
+    }
+    return c.json({ success: true, status: row.payment_status, qbizStatus: st.status, synced: false });
+  } catch (err: any) {
+    return c.json({ success: false, error: err?.message || 'Gagal menghubungi server QBiz.' }, 502);
+  }
 });
 
 app.put('/api/admin/gallery/settings', async (c) => {
@@ -4804,6 +4897,96 @@ function validateProductionConfiguration() {
   if (new Set(values).size !== values.length) throw new Error('Production secrets must be distinct.');
 }
 
+let qbizReconcileInFlight = false;
+
+async function reconcilePendingQbizPayments() {
+  if (qbizReconcileInFlight || !qrisEnabled) return;
+  const apiKey = process.env.QBIZ_API_KEY?.trim() || '';
+  const baseUrl = process.env.QBIZ_BASE_URL?.trim() || '';
+  if (!apiKey || !baseUrl || /local_test_only_/i.test(apiKey)) return;
+
+  qbizReconcileInFlight = true;
+  try {
+    const qbiz = new QBizClient({ apiKey, baseUrl });
+
+    const galRes = await pool.query(
+      `SELECT id, donation_code, total_amount, qbiz_invoice_id
+       FROM gallery_donations
+       WHERE payment_status = 'PENDING'
+         AND payment_method = 'QBIZ_QRIS'
+         AND qbiz_mode = 'QBIZ_LIVE'
+         AND qbiz_invoice_id IS NOT NULL
+         AND created_at > NOW() - INTERVAL '90 minutes'
+       ORDER BY id DESC
+       LIMIT 15`
+    );
+
+    for (const row of galRes.rows) {
+      try {
+        const st = await qbiz.getInvoiceStatus(row.qbiz_invoice_id);
+        if (st.status === 'PAID' && (st.totalAmount == null || Number(st.totalAmount) === Number(row.total_amount))) {
+          const dbClient = await pool.connect();
+          try {
+            await dbClient.query('BEGIN');
+            await settleGalleryDonation(dbClient, row.id);
+            await dbClient.query('COMMIT');
+            console.log(`[QBiz Reconciler] Settled gallery donation ${row.donation_code}`);
+          } catch (err) {
+            await dbClient.query('ROLLBACK').catch(() => {});
+            throw err;
+          } finally {
+            dbClient.release();
+          }
+        }
+      } catch {
+        // Non-fatal per invoice
+      }
+    }
+
+    const ordRes = await pool.query(
+      `SELECT id, order_code, total_amount, qbiz_invoice_id
+       FROM orders
+       WHERE payment_status = 'PENDING'
+         AND payment_method = 'QBIZ_QRIS'
+         AND qbiz_invoice_id IS NOT NULL
+         AND created_at > NOW() - INTERVAL '90 minutes'
+       ORDER BY id DESC
+       LIMIT 15`
+    );
+
+    for (const row of ordRes.rows) {
+      try {
+        const st = await qbiz.getInvoiceStatus(row.qbiz_invoice_id);
+        if (st.status === 'PAID' && (st.totalAmount == null || Number(st.totalAmount) === Number(row.total_amount))) {
+          const dbClient = await pool.connect();
+          try {
+            await dbClient.query('BEGIN');
+            await settleOrderPayment(dbClient, row.id, 'QBIZ_AUTO_RECONCILE');
+            await dbClient.query('COMMIT');
+            console.log(`[QBiz Reconciler] Settled order ${row.order_code}`);
+          } catch (err) {
+            await dbClient.query('ROLLBACK').catch(() => {});
+            throw err;
+          } finally {
+            dbClient.release();
+          }
+        }
+      } catch {
+        // Non-fatal per invoice
+      }
+    }
+  } finally {
+    qbizReconcileInFlight = false;
+  }
+}
+
+function startQbizPendingReconciler() {
+  const timer = setInterval(() => {
+    void reconcilePendingQbizPayments();
+  }, 20000);
+  timer.unref();
+}
+
 async function bootstrap() {
   try {
     validateProductionConfiguration();
@@ -4811,6 +4994,7 @@ async function bootstrap() {
     console.log(`[AVERSA 44] PostgreSQL ready (${process.env.PGDATABASE || 'aversa44_db'}).`);
     serve({ fetch: app.fetch, port: PORT }, (info) => {
       console.log(`[AVERSA 44] Hono Server listening on http://localhost:${info.port}`);
+      startQbizPendingReconciler();
     });
   } catch (err) {
     console.error('[AVERSA 44] Failed to start server:', err);

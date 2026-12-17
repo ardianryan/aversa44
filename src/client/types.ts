@@ -322,6 +322,7 @@ export interface GalleryDonationRecord {
   qbiz_checkout_url?: string | null;
   qbiz_mode?: string | null;
   payment_proof_url?: string | null;
+  access_token_plain?: string | null;
   access_expires_at?: string | null;
   wa_sent_at?: string | null;
   paid_at?: string | null;

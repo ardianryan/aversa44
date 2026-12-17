@@ -13,6 +13,10 @@ function resolveCryptoSecret(envName: 'TICKET_HMAC_SECRET' | 'SESSION_SECRET', d
 const TICKET_HMAC_SECRET = resolveCryptoSecret('TICKET_HMAC_SECRET', 'local_test_only_ticket_hmac_secret_not_for_production');
 const SESSION_SECRET = resolveCryptoSecret('SESSION_SECRET', 'local_test_only_session_secret_not_for_production');
 
+export function computeTicketHmac(data: string, encoding: 'hex' | 'base64url' = 'hex'): string {
+  return crypto.createHmac('sha256', TICKET_HMAC_SECRET).update(data).digest(encoding);
+}
+
 export type QrPayloadType = 'TKT' | 'MRC';
 
 /**

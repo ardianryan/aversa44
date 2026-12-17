@@ -66,10 +66,78 @@ export const GalleryAdminModule: React.FC<GalleryAdminModuleProps> = ({ onNotify
   const [deleteTarget, setDeleteTarget] = useState<{ type: 'album' | 'photo'; id: number; name: string } | null>(null);
   const [deleting, setDeleting] = useState(false);
 
+  // Manual donation verification
+  const [donationActionTarget, setDonationActionTarget] = useState<{
+    action: 'confirm' | 'reject';
+    donation: GalleryDonationRecord;
+  } | null>(null);
+  const [donationActionBusy, setDonationActionBusy] = useState(false);
+  const [checkingQbizCode, setCheckingQbizCode] = useState<string | null>(null);
+
   // Face indexing progress
   const [indexing, setIndexing] = useState(false);
   const [indexLog, setIndexLog] = useState('');
   const stopIndexRef = useRef(false);
+
+  const handleCheckQbizDonation = async (code: string) => {
+    setCheckingQbizCode(code);
+    try {
+      const res = await fetch(`/api/admin/gallery/donations/${encodeURIComponent(code)}/check-qbiz`, {
+        method: 'POST',
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error || 'Gagal memeriksa status QBiz.');
+      }
+      if (json.synced) {
+        onNotify(`Donasi ${code} terkonfirmasi LUNAS dari QBiz dan tautan 6 jam aktif!`);
+        await loadOverview();
+      } else {
+        onNotify(`Status QBiz untuk ${code}: ${json.qbizStatus || json.status}.`);
+      }
+    } catch (err: any) {
+      onNotify(err?.message || 'Gagal memeriksa QBiz.', true);
+    } finally {
+      setCheckingQbizCode(null);
+    }
+  };
+
+  const handleConfirmOrRejectDonation = async () => {
+    if (!donationActionTarget) return;
+    setDonationActionBusy(true);
+    const { action, donation } = donationActionTarget;
+    try {
+      const res = await fetch(
+        `/api/admin/gallery/donations/${encodeURIComponent(donation.donation_code)}/${action}`,
+        { method: 'POST' }
+      );
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error || 'Gagal memproses verifikasi donasi.');
+      }
+      onNotify(
+        action === 'confirm'
+          ? `Donasi ${donation.donation_code} (${donation.donor_name}) berhasil disahkan LUNAS!`
+          : `Donasi ${donation.donation_code} ditandai DITOLAK.`
+      );
+      setDonationActionTarget(null);
+      await loadOverview();
+    } catch (err: any) {
+      onNotify(err?.message || 'Gagal memproses donasi.', true);
+    } finally {
+      setDonationActionBusy(false);
+    }
+  };
+
+  const handleCopyUnlockLink = async (token: string) => {
+    try {
+      const url = `${window.location.origin}/galeri?token=${token}`;
+      await navigator.clipboard.writeText(url);
+      onNotify('Tautan akses galeri 6 jam disalin ke clipboard.');
+    } catch {
+      onNotify('Gagal menyalin tautan ke clipboard.', true);
+    }
+  };
 
   const loadOverview = useCallback(async () => {
     setLoading(true);
@@ -548,6 +616,7 @@ export const GalleryAdminModule: React.FC<GalleryAdminModuleProps> = ({ onNotify
                   <th className="p-2.5">Nominal</th>
                   <th className="p-2.5">Status</th>
                   <th className="p-2.5">WA Link</th>
+                  <th className="p-2.5 text-right">Aksi</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#F5C538]/15">
@@ -560,12 +629,71 @@ export const GalleryAdminModule: React.FC<GalleryAdminModuleProps> = ({ onNotify
                     </td>
                     <td className="p-2.5 font-bold text-[#F5C538]">{formatRupiah(don.total_amount)}</td>
                     <td className="p-2.5">
-                      <span className="rounded-full bg-[#310603] border border-[#F5C538]/40 px-2 py-0.5 font-bold text-[#FDF39D]">
+                      <span
+                        className={`rounded-full border px-2 py-0.5 font-bold ${
+                          don.payment_status === 'PAID'
+                            ? 'bg-[#140117] border-[#A0D9CA]/60 text-[#A0D9CA]'
+                            : don.payment_status === 'REJECTED'
+                            ? 'bg-[#7D1B05]/40 border-[#7D1B05] text-[#FFF5D6]'
+                            : 'bg-[#310603] border-[#F5C538]/40 text-[#FDF39D]'
+                        }`}
+                      >
                         {don.payment_status}
                       </span>
                     </td>
                     <td className="p-2.5 text-[#A0D9CA]">
                       {don.wa_sent_at ? 'Terkirim ke WA' : don.payment_status === 'PAID' ? 'Siap dipakai' : '-'}
+                    </td>
+                    <td className="p-2.5">
+                      <div className="flex flex-wrap items-center justify-end gap-1.5">
+                        {don.payment_proof_url && (
+                          <a
+                            href={don.payment_proof_url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center min-h-[32px] px-2.5 rounded-lg border border-[#F5C538]/40 text-[11px] font-bold text-[#FDF39D] hover:bg-[#310603]"
+                          >
+                            Bukti
+                          </a>
+                        )}
+                        {don.payment_status !== 'PAID' && don.qbiz_invoice_id && (
+                          <button
+                            type="button"
+                            disabled={checkingQbizCode === don.donation_code}
+                            onClick={() => void handleCheckQbizDonation(don.donation_code)}
+                            className="inline-flex items-center min-h-[32px] px-2.5 rounded-lg border border-[#A0D9CA]/50 bg-[#140117] text-[11px] font-bold text-[#A0D9CA] hover:bg-[#250428] disabled:opacity-50"
+                          >
+                            {checkingQbizCode === don.donation_code ? 'Mengecek...' : 'Cek QBiz'}
+                          </button>
+                        )}
+                        {don.payment_status !== 'PAID' && (
+                          <button
+                            type="button"
+                            onClick={() => setDonationActionTarget({ action: 'confirm', donation: don })}
+                            className="inline-flex items-center min-h-[32px] px-2.5 rounded-lg bg-[#F5C538] text-[11px] font-extrabold text-[#310603] hover:bg-[#F7D160]"
+                          >
+                            Sah-kan
+                          </button>
+                        )}
+                        {don.payment_status === 'PENDING' && (
+                          <button
+                            type="button"
+                            onClick={() => setDonationActionTarget({ action: 'reject', donation: don })}
+                            className="inline-flex items-center min-h-[32px] px-2.5 rounded-lg bg-[#7D1B05] text-[11px] font-bold text-[#FFF5D6] hover:bg-[#7D1B05]/80"
+                          >
+                            Tolak
+                          </button>
+                        )}
+                        {don.payment_status === 'PAID' && don.access_token_plain && (
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyUnlockLink(don.access_token_plain!)}
+                            className="inline-flex items-center min-h-[32px] px-2.5 rounded-lg border border-[#A0D9CA]/50 bg-[#140117] text-[11px] font-bold text-[#A0D9CA] hover:bg-[#250428]"
+                          >
+                            Salin Link
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -632,6 +760,31 @@ export const GalleryAdminModule: React.FC<GalleryAdminModuleProps> = ({ onNotify
         busy={deleting}
         onConfirm={() => void handleConfirmDelete()}
         onCancel={() => !deleting && setDeleteTarget(null)}
+      />
+
+      <ConfirmModal
+        open={Boolean(donationActionTarget)}
+        title={
+          donationActionTarget?.action === 'confirm'
+            ? 'Sah-kan Donasi Galeri?'
+            : 'Tolak Donasi Galeri?'
+        }
+        message={
+          donationActionTarget?.action === 'confirm'
+            ? `Tandai donasi ${donationActionTarget.donation.donation_code} (${donationActionTarget.donation.donor_name}, ${formatRupiah(donationActionTarget.donation.total_amount)}) sebagai LUNAS dan aktifkan akses galeri 6 jam?`
+            : `Tandai donasi ${donationActionTarget?.donation.donation_code || ''} (${donationActionTarget?.donation.donor_name || ''}) sebagai DITOLAK?`
+        }
+        confirmLabel={
+          donationActionBusy
+            ? 'Memproses...'
+            : donationActionTarget?.action === 'confirm'
+            ? 'Ya, Sah-kan LUNAS'
+            : 'Ya, Tolak'
+        }
+        tone={donationActionTarget?.action === 'reject' ? 'danger' : 'gold'}
+        busy={donationActionBusy}
+        onConfirm={() => void handleConfirmOrRejectDonation()}
+        onCancel={() => !donationActionBusy && setDonationActionTarget(null)}
       />
     </div>
   );
