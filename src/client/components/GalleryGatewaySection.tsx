@@ -132,6 +132,7 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
   const [activeDonation, setActiveDonation] = useState<GalleryDonationRecord | null>(null);
   const [qrisDataUrl, setQrisDataUrl] = useState<string | null>(null);
   const [uploadingProof, setUploadingProof] = useState(false);
+  const [sincereConsent, setSincereConsent] = useState(false);
 
   const loadPublicInfo = useCallback(async () => {
     setLoadingPublic(true);
@@ -503,6 +504,10 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
 
   const handleCreateDonation = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!sincereConsent) {
+      setDonateError('Silakan centang pernyataan kesediaan berdonasi dengan ikhlas terlebih dahulu.');
+      return;
+    }
     setDonateError('');
     setCreatingDonation(true);
     try {
@@ -1075,6 +1080,7 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
     setActiveDonation(null);
     setQrisDataUrl(null);
     setDonateError('');
+    setSincereConsent(false);
     setDonateOpen(true);
   };
 
@@ -1603,9 +1609,26 @@ export const GalleryGatewaySection: React.FC<GalleryGatewaySectionProps> = ({ on
 
             <TurnstileChallenge action="gallery" onToken={setTurnstileToken} resetKey={turnstileReset} />
 
+            <label
+              htmlFor="gal-sincere-consent"
+              className="flex items-start gap-3 rounded-2xl border border-[#F5C538]/35 bg-[#18021B] p-3.5 cursor-pointer select-none min-h-[44px]"
+            >
+              <input
+                id="gal-sincere-consent"
+                type="checkbox"
+                checked={sincereConsent}
+                onChange={(e) => setSincereConsent(e.target.checked)}
+                required
+                className="mt-0.5 h-5 w-5 shrink-0 rounded border-[#F5C538]/60 bg-[#140117] accent-[#F5C538]"
+              />
+              <span className="text-xs text-[#FFF5D6]/90 leading-relaxed">
+                Saya menyatakan bersedia berdonasi dengan ikhlas dan sukarela tanpa paksaan dari pihak mana pun untuk pengembangan <strong className="text-[#FDF39D]">Ekstrakurikuler SinemaTIK</strong>. Pernyataan ini berlaku sah sebagai pengganti tanda tangan.
+              </span>
+            </label>
+
             <button
               type="submit"
-              disabled={creatingDonation}
+              disabled={creatingDonation || !sincereConsent}
               className="w-full min-h-[48px] rounded-xl bg-gradient-to-r from-[#E09D17] to-[#F5C538] text-[#310603] text-sm font-extrabold disabled:opacity-50"
             >
               {creatingDonation ? 'Membuat Kode QRIS...' : `Lanjut Bayar QRIS (${formatRupiah(amountBase)})`}
