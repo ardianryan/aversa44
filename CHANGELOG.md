@@ -4,6 +4,11 @@ Notable changes are recorded here. Version numbers follow Semantic Versioning.
 
 ## Unreleased
 
+## 0.5.2 - 2026-12-18
+
+- Security:
+  - Pin Node.js runtime to `26.15.1` (`node:26.15.1-bookworm-slim` in `Dockerfile`, `node-version: 26.15.1` in `.github/workflows/ci.yml`, and `"node": ">=26.15.1 <27"` in `package.json`) to address the critical Node.js 26.x (< `26.15.1`, CVSS 9.8) vulnerability.
+
 ## 0.5.1 - 2026-12-17
 
 - Gallery UX & Anti-Spam WhatsApp Opt-In (`/galeri`, `/foto`):

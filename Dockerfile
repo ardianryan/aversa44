@@ -1,4 +1,4 @@
-FROM node:26-bookworm-slim AS dependencies
+FROM node:26.15.1-bookworm-slim AS dependencies
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
@@ -7,12 +7,12 @@ FROM dependencies AS build
 COPY . .
 RUN npm run build
 
-FROM node:26-bookworm-slim AS production-dependencies
+FROM node:26.15.1-bookworm-slim AS production-dependencies
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 
-FROM node:26-bookworm-slim AS runtime
+FROM node:26.15.1-bookworm-slim AS runtime
 ENV NODE_ENV=production PORT=4400
 WORKDIR /app
 COPY --from=production-dependencies /app/node_modules ./node_modules

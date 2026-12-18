@@ -58,7 +58,7 @@
   },
   "author": "Ryan Ardian",
   "engines": {
-    "node": ">=26 <27"
+    "node": ">=26.15.1 <27"
   },
   "license": "MIT"
 }
